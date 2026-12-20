@@ -64,8 +64,11 @@ export interface Guide {
 
 export interface Face {
   status: FaceStatus
-  /** PSD path relative to the project folder, null until created. */
+  /** Art file relative to the project folder, null until created: a PSD, a vector file (VectorCraft, Illustrator .ai,
+   * SVG, PDF: one artboard per face) or a layout document (DesignCraft, IDML: one page per face). */
   psd: string | null
+  /** 0-based artboard (vector file) or page (layout document) this face shows. Default 0. */
+  page?: number
   source: FaceSource
   notes: Note[]
   guides?: Guide[]
@@ -333,6 +336,11 @@ export interface PsdInfo {
   compositeBlank: boolean
   adjustmentLayers: number
   usedSource: 'layers' | 'composite' | 'png'
+  /** What the face file is: psd (default), vector (VectorCraft / Illustrator / SVG / PDF, converted to PSD) or layout (DesignCraft / IDML page). */
+  format?: FaceFileKind
+  /** Artboard / page shown (0-based) and how many the file has. */
+  page?: number
+  pages?: number
   /** Layers tagged #cut: their union is saved as <key>--cut.png and cut through the leaf in 3D. */
   cutLayers?: number
   /** Finish channels found (#foil, #spotuv, #emboss, #white, #diecut): each saved as <key>--<channel>.png. */
@@ -348,6 +356,9 @@ export interface PsdInfo {
 
 export interface AppSettings {
   editorCommand: string
+  /** Command for vectorcraft-cli / designcraft-cli; empty = found automatically (PATH, Flatpak, usual install folders). */
+  vectorcraftCommand?: string
+  designcraftCommand?: string
   author: string
   recent: string[]
   /** Local MCP server (http://127.0.0.1:<port>/mcp) so agents can drive the app. */
@@ -430,4 +441,31 @@ export interface PackSummary {
   files: number
   bytes: number
   full: boolean
+}
+
+export type FaceFileKind = 'psd' | 'vector' | 'layout'
+
+/** One artboard of a vector file or page of a layout document, in mm (trim; layout pages: without the bleed). */
+export interface CraftPage {
+  index: number
+  name: string
+  wMm: number
+  hMm: number
+}
+
+/** A face file rendered by VectorCraft / DesignCraft. vector → a layered PSD; layout → a PNG with the document bleed. */
+export interface CraftRender {
+  kind: 'vector' | 'layout'
+  data: ArrayBuffer
+  page: number
+  pages: CraftPage[]
+  /** layout: the bleed included around the page in the PNG, mm (top, right, bottom, left). */
+  bleedMm?: [number, number, number, number]
+  warnings: string[]
+}
+
+/** Whether the VectorCraft / DesignCraft command-line tools were found, and how. */
+export interface CraftStatus {
+  vectorcraft: { found: boolean; via: string }
+  designcraft: { found: boolean; via: string }
 }

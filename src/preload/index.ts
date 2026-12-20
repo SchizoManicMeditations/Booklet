@@ -19,6 +19,13 @@ const api: BookletApi = {
   preview: {
     write: (dir, key, png, info, masks) => inv('preview:write', dir, key, png, info, masks ?? null)
   },
+  craft: {
+    status: () => inv('craft:status'),
+    render: (dir, rel, page) => inv('craft:render', dir, rel, page),
+    createVector: (dir, rel, svg) => inv('craft:create-vector', dir, rel, svg),
+    createLayout: (dir, rel, pages, bleedMm, safeMm, title) => inv('craft:create-layout', dir, rel, pages, bleedMm, safeMm, title),
+    importFile: (dir, src, kind) => inv('craft:import', dir, src, kind ?? 'any')
+  },
   editor: {
     open: (dir, rel) => inv('editor:open', dir, rel),
     reveal: (dir, rel) => inv('editor:reveal', dir, rel)

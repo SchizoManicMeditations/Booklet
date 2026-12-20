@@ -1,4 +1,4 @@
-import type { AppSettings, BranchInfo, CommitInfo, FileStat, McpStatus, MoodInboxEntry, PackSummary, Project, ProjectOpenResult, PsdInfo, ToolResult, ToolSpec, VersionStatus } from './types'
+import type { AppSettings, BranchInfo, CraftRender, CraftStatus, CommitInfo, FileStat, McpStatus, MoodInboxEntry, PackSummary, Project, ProjectOpenResult, PsdInfo, ToolResult, ToolSpec, VersionStatus } from './types'
 
 /** The API exposed on window.api by the preload script. */
 export interface BookletApi {
@@ -17,6 +17,25 @@ export interface BookletApi {
   }
   preview: {
     write(dir: string, key: string, png: ArrayBuffer, info: PsdInfo, masks?: Record<string, ArrayBuffer> | null): Promise<void>
+  }
+  /** VectorCraft / DesignCraft face files, through their command-line tools (main/crafts.ts). */
+  craft: {
+    status(): Promise<CraftStatus>
+    /** Render artboard / page `page` (0-based) of a vector file or layout document. */
+    render(dir: string, rel: string, page: number): Promise<CraftRender>
+    /** Write a VectorCraft file (by rel's extension) from SVG markup. */
+    createVector(dir: string, rel: string, svg: string): Promise<void>
+    /** Write a DesignCraft document with one page per spec, guides on a non-printing layer. */
+    createLayout(
+      dir: string,
+      rel: string,
+      pages: { wMm: number; hMm: number; guides?: ArrayBuffer; folds?: number[] }[],
+      bleedMm: number,
+      safeMm: number,
+      title: string
+    ): Promise<void>
+    /** Bring a face file into faces/ (dialog when src is empty; InDesign files become .designcraft). null = cancelled. */
+    importFile(dir: string, src?: string, kind?: 'any' | 'layout'): Promise<{ rel: string; warnings: string[] } | null>
   }
   editor: {
     open(dir: string, rel: string): Promise<string | null>

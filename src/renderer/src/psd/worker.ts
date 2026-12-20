@@ -45,7 +45,7 @@ function layerFrom(name: string, w: number, h: number, draw: (c: C2D) => void, e
   return { name, canvas: c as unknown as HTMLCanvasElement, top: 0, left: 0, ...extra }
 }
 
-function buildTemplate(s: TemplateSpec): ArrayBuffer {
+function guideLayers(s: TemplateSpec) {
   const { wPx: W, hPx: H, bleedPx: b, safePx: sf } = s
   const line = Math.max(2, Math.round(s.pxPerMm * 0.25))
   const trim = { x: b, y: b, w: W - 2 * b, h: H - 2 * b }
@@ -192,6 +192,21 @@ function buildTemplate(s: TemplateSpec): ArrayBuffer {
     }
   })
 
+  return { paper, bleed, safe, folds, holes, trim }
+}
+
+/** The template's guides without the paper, as one PNG (for VectorCraft and DesignCraft templates). */
+async function buildGuidesPng(s: TemplateSpec): Promise<ArrayBuffer> {
+  const g = guideLayers(s)
+  const c = new OffscreenCanvas(s.wPx, s.hPx)
+  const cc = ctx2d(c)
+  for (const l of [g.holes, g.folds, g.safe, g.bleed]) cc.drawImage(l.canvas as unknown as OffscreenCanvas, 0, 0)
+  return (await c.convertToBlob({ type: 'image/png' })).arrayBuffer()
+}
+
+function buildTemplate(s: TemplateSpec): ArrayBuffer {
+  const { wPx: W, hPx: H, safePx: sf } = s
+  const { paper, bleed, safe, folds, holes, trim } = guideLayers(s)
   const art = layerFrom('Artwork', W, H, () => {})
 
   // Composite for file browsers / editors that show it.
@@ -427,23 +442,55 @@ function hasAdjust(ls: Layer[] | undefined): number {
 }
 
 export interface ReadRequest {
-  psd: ArrayBuffer
+  /** null: the face image is `png` alone (a DesignCraft page). */
+  psd: ArrayBuffer | null
   png: ArrayBuffer | null
   pngNewer: boolean
   source: FaceSource
   fileMtime: number
   maxPx: number
+  /** Fit the image to the face's trim + bleed (mm). srcBleedMm: the bleed the image has (top, right, bottom, left);
+   * left out, it is guessed: none when the image has the trim's proportions, else the face's. */
+  fit?: { wMm: number; hMm: number; bleedMm: number; srcBleedMm?: [number, number, number, number] }
+  format?: PsdInfo['format']
+  page?: number
+  pages?: number
+  warnings?: string[]
+}
+
+/** Where the image goes on the face canvas: scale (px per mm), canvas size and the image's rect. */
+function fitRect(iw: number, ih: number, f: NonNullable<ReadRequest['fit']>, warn: (m: string) => void) {
+  const fw = f.wMm + 2 * f.bleedMm
+  const fh = f.hMm + 2 * f.bleedMm
+  let sb = f.srcBleedMm
+  if (!sb) {
+    const a = iw / ih
+    const near = (x: number) => Math.abs(a - x) / x < 0.01
+    if (near(fw / fh)) sb = [f.bleedMm, f.bleedMm, f.bleedMm, f.bleedMm]
+    else if (near(f.wMm / f.hMm)) sb = [0, 0, 0, 0]
+    else {
+      warn(`Artboard proportions (${iw}×${ih}) differ from the face (${Math.round(fw)}×${Math.round(fh)} mm incl. bleed): stretched to fit`)
+      return { k: iw / fw, cw: iw, ch: Math.round((iw / fw) * fh), x: 0, y: 0, w: iw, h: Math.round((iw / fw) * fh) }
+    }
+  }
+  const [t, r, bt, l] = sb
+  const k = iw / (f.wMm + l + r)
+  const srcH = f.hMm + t + bt
+  if (Math.abs(ih / k - srcH) / srcH > 0.01) warn(`The page is ${Math.round(iw / k - l - r)}×${Math.round(ih / k - t - bt)} mm, the face ${Math.round(f.wMm)}×${Math.round(f.hMm)} mm: stretched to fit`)
+  if (f.bleedMm > 0 && Math.min(t, r, bt, l) === 0) warn('The art has no bleed: the bleed area stays empty')
+  // always the face's proportions: a page of another height is stretched to the face
+  return { k, cw: Math.round(fw * k), ch: Math.round(fh * k), x: (f.bleedMm - l) * k, y: (f.bleedMm - t) * k, w: iw, h: srcH * k }
 }
 
 export type MaskSet = Partial<Record<'cut' | FinishChannel, ArrayBuffer>>
 
 async function readFace(r: ReadRequest): Promise<{ png: ArrayBuffer; masks: MaskSet; info: PsdInfo }> {
-  const psd = readPsd(r.psd, { skipThumbnail: true, skipLinkedFilesData: true })
+  const psd: Psd = r.psd ? readPsd(r.psd, { skipThumbnail: true, skipLinkedFilesData: true }) : await psdOfImage(r.png!)
   const W = psd.width
   const H = psd.height
   const res = psd.imageResources?.resolutionInfo
   const dpi = res ? (res.horizontalResolutionUnit === 'PPCM' ? res.horizontalResolution * 2.54 : res.horizontalResolution) : 300
-  const cx: Ctx = { W, H, dpi: dpi || 300, globalAngle: psd.imageResources?.globalAngle ?? 120, warnings: new Set(), adjustments: 0 }
+  const cx: Ctx = { W, H, dpi: dpi || 300, globalAngle: psd.imageResources?.globalAngle ?? 120, warnings: new Set(r.warnings ?? []), adjustments: 0 }
   const layerCount = countLayers(psd.children)
   const adjustments = hasAdjust(psd.children)
   const comp = psd.canvas as unknown as OffscreenCanvas | undefined
@@ -476,11 +523,13 @@ async function readFace(r: ReadRequest): Promise<{ png: ArrayBuffer; masks: Mask
 
   const iw = (img as { width: number }).width
   const ih = (img as { height: number }).height
-  const k = Math.min(1, r.maxPx / Math.max(iw, ih))
-  const out = new OffscreenCanvas(Math.round(iw * k), Math.round(ih * k))
+  // the image's rect on the face canvas (trim-size artboards and other bleeds are fitted to the face's bleed)
+  const fr = r.fit ? fitRect(iw, ih, r.fit, (m) => cx.warnings.add(m)) : { cw: iw, ch: ih, x: 0, y: 0, w: iw, h: ih }
+  const k = Math.min(1, r.maxPx / Math.max(fr.cw, fr.ch))
+  const out = new OffscreenCanvas(Math.max(1, Math.round(fr.cw * k)), Math.max(1, Math.round(fr.ch * k)))
   const oc = ctx2d(out)
   oc.imageSmoothingQuality = 'high'
-  oc.drawImage(img, 0, 0, out.width, out.height)
+  oc.drawImage(img, fr.x * k, fr.y * k, fr.w * k, fr.h * k)
   const blob = await out.convertToBlob({ type: 'image/png' })
   // masks: same size as the preview, black (alpha) = cut through / finish applied
   const masks: MaskSet = {}
@@ -488,7 +537,7 @@ async function readFace(r: ReadRequest): Promise<{ png: ArrayBuffer; masks: Mask
     const mc = new OffscreenCanvas(out.width, out.height)
     const mx = ctx2d(mc)
     mx.imageSmoothingQuality = 'high'
-    mx.drawImage(mk, 0, 0, mc.width, mc.height)
+    mx.drawImage(mk, fr.x * k, fr.y * k, fr.w * k, fr.h * k)
     return (await mc.convertToBlob({ type: 'image/png' })).arrayBuffer()
   }
   const cutLayers = collectCuts(psd.children)
@@ -500,9 +549,11 @@ async function readFace(r: ReadRequest): Promise<{ png: ArrayBuffer; masks: Mask
     finishes.push(ch)
     masks[ch] = await toPng(renderCutMask(ls, cx, ch === 'emboss'))
   }
+  // vector and layout faces report the size fitted to the face (their own size depends on the conversion)
+  const fitted = r.format && r.format !== 'psd'
   const info: PsdInfo = {
-    width: W,
-    height: H,
+    width: fitted ? Math.round(fr.cw) : W,
+    height: fitted ? Math.round(fr.ch) : H,
     layerCount,
     hasComposite: !!comp,
     compositeBlank,
@@ -512,11 +563,22 @@ async function readFace(r: ReadRequest): Promise<{ png: ArrayBuffer; masks: Mask
     finishes,
     styledLayers: countStyled(psd.children),
     renderer: PSD_RENDERER,
+    format: r.format ?? 'psd',
+    page: r.page,
+    pages: r.pages,
     warnings: [...cx.warnings],
     readAt: Date.now(),
     fileMtime: r.fileMtime
   }
   return { png: await blob.arrayBuffer(), masks, info }
+}
+
+/** A plain image as a one-layer document, so the rest of readFace treats it like a PSD. */
+async function psdOfImage(png: ArrayBuffer): Promise<Psd> {
+  const bmp = await createImageBitmap(new Blob([png]))
+  const c = new OffscreenCanvas(bmp.width, bmp.height)
+  ctx2d(c).drawImage(bmp, 0, 0)
+  return { width: bmp.width, height: bmp.height, children: [{ name: 'Page', canvas: c as unknown as HTMLCanvasElement, top: 0, left: 0 }], canvas: c as unknown as HTMLCanvasElement }
 }
 
 // ---------------------------------------------------------------- messages
@@ -526,6 +588,9 @@ self.onmessage = async (e: MessageEvent) => {
   try {
     if (type === 'template') {
       const buf = buildTemplate(payload as TemplateSpec)
+      ;(self as unknown as Worker).postMessage({ id, ok: true, result: buf }, [buf])
+    } else if (type === 'guides') {
+      const buf = await buildGuidesPng(payload as TemplateSpec)
       ;(self as unknown as Worker).postMessage({ id, ok: true, result: buf }, [buf])
     } else if (type === 'read') {
       const res = await readFace(payload as ReadRequest)

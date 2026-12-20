@@ -1,9 +1,9 @@
 // The command registry: every user-level action with a name, a description and a parameter schema.
 // The top-bar menus run these, and the MCP server (src/main/mcp.ts) lists and calls exactly the same set,
 // so anything you can do from a menu an agent can do too, and vice versa.
-import { MATERIAL_PRESETS, RING_PRESETS, SIZE_PRESETS } from '@shared/defaults'
+import { MATERIAL_PRESETS, RING_PRESETS, SIZE_PRESETS, faceFileKind } from '@shared/defaults'
 import type { Disc, DiscFinish, FaceSide, FaceSource, FaceStatus, FoldDir, Leaf, Material, MaterialKind, Pocket, PocketOpen, Project, TabEdge, ToolResult, ToolSpec } from '@shared/types'
-import { discLabel, discOnFace, discsInPocket, faceKey, faceLabel, leafShapes, materialOf, pocketById, pocketInner, pocketLabel, stackThickness, unfoldedWidth } from '../model/geometry'
+import { discLabel, discOnFace, discsInPocket, faceKey, faceOf, faceLabel, leafShapes, materialOf, pocketById, pocketInner, pocketLabel, stackThickness, unfoldedWidth } from '../model/geometry'
 import { LIGHTS } from '../three/lights'
 import type { Light3D } from './store'
 import { expectedPx, validate } from '../model/validate'
@@ -148,6 +148,7 @@ function faceInfo(p: Project, l: Leaf, side: FaceSide) {
     label: faceLabel(p, l.id, side),
     status: f.status,
     psd: f.psd,
+    ...(f.psd && faceFileKind(f.psd) !== 'psd' ? { format: faceFileKind(f.psd), page: (f.page ?? 0) + 1 } : {}),
     source: f.source,
     hasPreview: !!rt?.rev,
     notes: f.notes.length,
@@ -232,6 +233,18 @@ export function findPocket(ref: unknown) {
   )
 }
 const POCKET = str('Pocket id, label ("PK1"), 1-based position or exact name. Default: the selected pocket.')
+/** A face of a leaf, or (with disc / pocket given) a disc label or pocket sheet. */
+function faceTarget(a: Args): { id: string; side: FaceSide } {
+  if (has(a, 'disc')) return { id: findDisc(a.disc).id, side: 'front' }
+  if (has(a, 'pocket')) return { id: findPocket(a.pocket).pocket.id, side: 'front' }
+  return { id: findLeaf(a.leaf).id, side: sideOf(a) }
+}
+const FACE_TARGET = {
+  leaf: str('Leaf id, 1-based position ("3") or exact name. Default: the selected leaf.'),
+  side: oneOf(['front', 'back'], 'Face side. Default: the selected side, else front.'),
+  disc: str('Instead of a leaf face: this disc\'s label (id, "CD1", position or name).'),
+  pocket: str('Instead of a leaf face: this pocket sheet (id, "PK1", position or name).')
+}
 const POCKET_PARAMS: Record<string, Schema> = {
   name: str('Name.'),
   side: oneOf(['front', 'back'], 'Which face of the leaf it is glued on.'),
@@ -420,7 +433,7 @@ const CMDS: Command[] = [
     title: 'List faces',
     group: 'Query',
     readOnly: true,
-    description: 'Every face (two per leaf) in reading order with label (e.g. 03F), status, PSD path and note counts.',
+    description: 'Every face (two per leaf) in reading order with label (e.g. 03F), status, art file (PSD, vector file or layout document + page) and note counts.',
     params: { status: oneOf(STATUS_IDS, 'Only faces with this status.') },
     run: (a) => {
       const p = P()
@@ -1246,7 +1259,7 @@ const CMDS: Command[] = [
     name: 'open_in_editor',
     title: 'Open in editor',
     group: 'Face',
-    description: 'Open the face PSD in the configured editor, creating the template first if needed.',
+    description: 'Open the face file in its editor (PSD: the configured editor; vector file: VectorCraft; layout document: DesignCraft), creating a PSD template first if the face has no file.',
     params: { leaf: LEAF, side: SIDE },
     run: (a) => C.openFace(findLeaf(a.leaf).id, sideOf(a))
   },
@@ -1265,6 +1278,100 @@ const CMDS: Command[] = [
       if (rt?.error) fail(rt.error)
       return { info: rt?.info }
     }
+  },
+  {
+    name: 'create_vector',
+    title: 'New VectorCraft file for face',
+    group: 'Face',
+    description:
+      'Give a face (leaf face, disc label or pocket sheet) a new exact-size VectorCraft file: the artboard is the bleed box, paper and guides on locked _PAPER / _GUIDES layers (left out of the preview). Layers named #cut, #foil, #spotuv, #emboss, #white, #diecut work as in a PSD. Saving it in VectorCraft updates 2D and 3D. A face that uses another file is asked about first; that file is kept.',
+    params: { ...FACE_TARGET, open: bool('Also open it in VectorCraft.'), overwrite: bool('Replace an existing VectorCraft file with a fresh template (the user is asked).') },
+    run: async (a) => {
+      const t = faceTarget(a)
+      if (asBool(a, 'open')) {
+        await C.openFaceInVectorCraft(t.id, t.side)
+        return { file: faceOf(P(), t.id, t.side)?.psd }
+      }
+      const rel = await C.createVectorFace(t.id, t.side, asBool(a, 'overwrite') ?? false)
+      return rel ? { file: rel } : fail('Not created (cancelled)')
+    }
+  },
+  {
+    name: 'link_face_file',
+    title: 'Use art file for face',
+    group: 'Face',
+    description:
+      'Use an existing art file for a face: a PSD, a vector file (VectorCraft .vectorcraft, Illustrator .ai, SVG, PDF, EPS; page = artboard) or a layout document (DesignCraft .designcraft, IDML, InDesign .indd; page = page). Files outside the faces folder are copied in (an InDesign file is converted to .designcraft). Without path the user picks one.',
+    params: { ...FACE_TARGET, path: str('Absolute path, or project-relative (faces/cover.ai). Empty: a file dialog.'), page: int('1-based artboard or page (default 1).', { minimum: 1 }) },
+    run: async (a) => {
+      const t = faceTarget(a)
+      const r = await C.linkFaceFile(t.id, t.side, asStr(a, 'path'), (asNum(a, 'page') ?? 1) - 1)
+      if (!r) return { cancelled: true }
+      const rt = S().runtime[faceKey(t.id, t.side)]
+      if (rt?.error) fail(rt.error)
+      return { file: r.path, page: r.page + 1, info: rt?.info }
+    }
+  },
+  {
+    name: 'set_face_page',
+    title: 'Set artboard / page',
+    group: 'Face',
+    description: 'Which artboard of a vector file, or page of a layout document, a face shows (1-based).',
+    params: { ...FACE_TARGET, page: int('1-based artboard or page.', { minimum: 1 }) },
+    required: ['page'],
+    run: async (a) => {
+      const t = faceTarget(a)
+      const f = faceOf(P(), t.id, t.side)
+      if (!f?.psd || faceFileKind(f.psd) === 'psd') fail('This face has no vector file or layout document')
+      await C.setFacePage(t.id, t.side, asNum(a, 'page')! - 1)
+      const rt = S().runtime[faceKey(t.id, t.side)]
+      if (rt?.error) fail(rt.error)
+      return { file: f.psd, page: (rt?.info?.page ?? 0) + 1, pages: rt?.info?.pages }
+    }
+  },
+  {
+    name: 'create_layout',
+    title: 'Lay out in DesignCraft',
+    group: 'File',
+    description:
+      'Make one DesignCraft document for the whole booklet: a page per face in order (leaves front, back; then pockets; then disc labels), each at its own size, with the face guides on a locked non-printing "_Booklet guides" layer and folds as ruler guides. Faces without art are linked to their page (all: every face). Saving it in DesignCraft updates every linked face.',
+    params: {
+      all: bool('Link every face to its page, also faces that have a PSD or other file now (those files are kept).'),
+      path: str('Project-relative path (default faces/<booklet>-layout.designcraft).'),
+      overwrite: bool('Replace an existing document without asking.'),
+      open: bool('Also open it in DesignCraft.')
+    },
+    run: async (a) => {
+      const r = await C.createLayoutDoc({ all: asBool(a, 'all'), path: asStr(a, 'path'), overwrite: asBool(a, 'overwrite') })
+      if (!r) return { cancelled: true }
+      if (asBool(a, 'open')) await C.openLayoutInDesignCraft()
+      return r
+    }
+  },
+  {
+    name: 'link_layout',
+    title: 'Open layout document as booklet',
+    group: 'File',
+    description:
+      'Use an existing DesignCraft / IDML / InDesign document for the booklet: its pages become the faces in order (leaves front, back; then pockets; then disc labels), from face from_face on. Pages of another size than their face are reported. The files faces used before are kept.',
+    params: {
+      path: str('Absolute or project-relative path. Empty: a file dialog.'),
+      from_face: int('1-based face (in that order) that gets page 1. Default 1.', { minimum: 1 }),
+      only_empty: bool('Only link faces that have no art file yet.')
+    },
+    run: async (a) => {
+      const r = await C.linkLayoutDoc(asStr(a, 'path'), { from: (asNum(a, 'from_face') ?? 1) - 1, onlyEmpty: asBool(a, 'only_empty') })
+      return r ?? { cancelled: true }
+    }
+  },
+  {
+    name: 'craft_status',
+    title: 'VectorCraft / DesignCraft status',
+    group: 'Query',
+    readOnly: true,
+    noProject: true,
+    description: 'Whether the VectorCraft and DesignCraft command-line tools were found (needed for vector and layout face files), and where.',
+    run: () => api.craft.status()
   },
   {
     name: 'reveal_face',

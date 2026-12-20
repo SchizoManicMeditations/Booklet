@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { frostOf, RING_PRESETS, SIZE_PRESETS } from '@shared/defaults'
+import { faceFileKind, frostOf, RING_PRESETS, SIZE_PRESETS } from '@shared/defaults'
 import type { Disc, FaceSide, FaceSource, FoldDir, Material, MaterialKind, Pocket, PocketOpen, TabEdge } from '@shared/types'
 import { discLabel, discsInPocket, faceKey, faceLabel, fmt, materialOf, pageNumber, pocketById, pocketInner, pocketLabel, stackThickness, unfoldedWidth } from '../model/geometry'
 import { run as R } from '../store/registry'
@@ -9,6 +9,7 @@ import { api, S, useStore, type InspectorTab } from '../store/store'
 import { Check, ColorField, NumberField, Prop, Section, Select, Seg, TextField } from './controls'
 import { MatDot } from './Outliner'
 import { StatusIcon } from './StatusIcon'
+import { openLabel } from './menus'
 import { MoodTab, PageMoodSection } from './MoodInspector'
 import { VersionsTab } from './VersionsPanel'
 
@@ -125,7 +126,7 @@ function DiscTab({ id }: { id: string }) {
           <span className="mono">{rt?.busy ? 'reading…' : rt?.rev ? 'yes' : 'none'}</span>
         </div>
         <div className="row" style={{ marginTop: 6, gap: 6 }}>
-          <button onClick={() => void C.openFace(id, 'front')}>{d.face.psd ? 'Open in editor' : 'Create PSD & open'}</button>
+          <button onClick={() => void C.openFace(id, 'front')}>{openLabel(d.face, 'Create PSD & open')}</button>
           {d.face.psd && <button onClick={() => void C.refreshFace(id, 'front')}>Reload</button>}
           <button onClick={() => C.deleteDisc(id)}>Delete disc</button>
         </div>
@@ -245,7 +246,7 @@ function PocketTab({ id }: { id: string }) {
           <span className="mono">{rt?.busy ? 'reading…' : rt?.rev ? 'yes' : 'none'}</span>
         </div>
         <div className="row" style={{ marginTop: 6, gap: 6 }}>
-          <button onClick={() => void C.openFace(id, 'front')}>{k.face.psd ? 'Open in editor' : 'Create PSD & open'}</button>
+          <button onClick={() => void C.openFace(id, 'front')}>{openLabel(k.face, 'Create PSD & open')}</button>
           {k.face.psd && <button onClick={() => void C.refreshFace(id, 'front')}>Reload</button>}
           <button onClick={() => C.deletePocket(id)}>Delete pocket</button>
         </div>
@@ -456,6 +457,7 @@ function FaceSection({ leafId, side }: { leafId: string; side: FaceSide }) {
   const rt = useStore((s) => s.runtime[faceKey(leafId, side)])
   const info = rt?.info
   const m = materialOf(project, leaf)
+  const kind = f.psd ? faceFileKind(f.psd) : null
   return (
     <Section
       id="face"
@@ -479,14 +481,28 @@ function FaceSection({ leafId, side }: { leafId: string; side: FaceSide }) {
         />
         <span className="muted">{C.STATUSES.find((s) => s.id === f.status)!.label}</span>
       </Prop>
-      <Prop label="PSD">
+      <Prop label="File" title="PSD, vector file (VectorCraft, Illustrator, SVG, PDF) or layout document (DesignCraft, InDesign)">
         <span className="mono grow" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={f.psd ?? ''}>
           {f.psd ?? '—'}
         </span>
       </Prop>
+      {kind && kind !== 'psd' && (
+        <Prop label={kind === 'vector' ? 'Artboard' : 'Page'} title={kind === 'vector' ? 'Which artboard of the file this face shows' : 'Which page of the layout document this face shows'}>
+          <NumberField value={(f.page ?? 0) + 1} min={1} max={Math.max(1, info?.pages ?? 1)} step={1} decimals={0} onChange={(v) => void C.setFacePage(leafId, side, Math.round(v) - 1)} />
+          <span className="muted">of {info?.pages ?? '?'}</span>
+        </Prop>
+      )}
       <div className="row" style={{ justifyContent: 'flex-end', flexWrap: 'wrap' }}>
         <button className="btn primary" onClick={() => void C.openFace(leafId, side)}>
-          {f.psd ? 'Open in editor' : 'Create PSD'}
+          {openLabel(f, 'Create PSD')}
+        </button>
+        {kind !== 'vector' && (
+          <button className="btn" title="A new exact-size VectorCraft file for this face" onClick={() => void C.openFaceInVectorCraft(leafId, side)}>
+            VectorCraft
+          </button>
+        )}
+        <button className="btn" title="Use an existing PSD, vector file (AI, SVG, PDF) or layout document page (DesignCraft, IDML, InDesign)" onClick={() => void C.linkFaceFile(leafId, side)}>
+          Use file…
         </button>
         <button className="btn" disabled={!f.psd} onClick={() => void C.refreshFace(leafId, side)}>Reload</button>
         <button className="btn" onClick={() => void C.revealFace(leafId, side)}>Reveal</button>
@@ -508,10 +524,19 @@ function FaceSection({ leafId, side }: { leafId: string; side: FaceSide }) {
       </Prop>
       {info && (
         <div className="kv" style={{ marginTop: 4 }}>
-          <span>Pixels</span>
-          <span className="mono">{info.width} × {info.height}</span>
-          <span>Expected</span>
-          <span className="mono">{expectedPx(project, leaf).w} × {expectedPx(project, leaf).h} @{m.print.dpi}dpi</span>
+          {kind && kind !== 'psd' ? (
+            <>
+              <span>Format</span>
+              <span className="mono">{kind === 'vector' ? 'vector (VectorCraft)' : 'layout (DesignCraft)'}</span>
+            </>
+          ) : (
+            <>
+              <span>Pixels</span>
+              <span className="mono">{info.width} × {info.height}</span>
+              <span>Expected</span>
+              <span className="mono">{expectedPx(project, leaf).w} × {expectedPx(project, leaf).h} @{m.print.dpi}dpi</span>
+            </>
+          )}
           <span>Layers</span>
           <span className="mono">{info.layerCount}{info.styledLayers ? ` · ${info.styledLayers} styled` : ''}{info.adjustmentLayers ? ` · ${info.adjustmentLayers} adj` : ''}</span>
           <span>Composite</span>

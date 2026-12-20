@@ -1,5 +1,5 @@
 // User-level actions shared by menus, shortcuts and buttons.
-import { DISC_PRINT, newDisc, newFace, newLeaf, newPocket, PSD_RENDERER, SIZE_PRESETS, uid } from '@shared/defaults'
+import { DISC_PRINT, faceFileKind, newDisc, newFace, newLeaf, newPocket, PSD_RENDERER, SIZE_PRESETS, uid } from '@shared/defaults'
 import type { Cutout, Disc, Face, FaceSide, FaceStatus, FoldDir, Guide, Leaf, Material, Pocket, PocketItem, Project, Pt, ShapeCut, Tab } from '@shared/types'
 import {
   defaultPsdPath,
@@ -24,7 +24,8 @@ import {
   pocketLabel,
   pocketPsdPath,
   pocketInner,
-  pocketRect
+  pocketRect,
+  slug
 } from '../model/geometry'
 import { polyArea, roundPts, svgContours } from '../model/svg'
 import type { ReadRequest, TemplateSpec } from '../psd/worker'
@@ -566,9 +567,10 @@ export const deleteNote = (leafId: string, side: FaceSide, id: string) =>
   })
 
 // ---------------------------------------------------------------- PSD round trip
-function templateSpec(p: Project, leaf: Leaf, side: FaceSide): TemplateSpec {
+function templateSpec(p: Project, leaf: Leaf, side: FaceSide, dpiOverride?: number): TemplateSpec {
   const m = materialOf(p, leaf)
-  const k = m.print.dpi / 25.4
+  const dpi = dpiOverride ?? m.print.dpi
+  const k = dpi / 25.4
   const b = m.print.bleedMm
   const W = unfoldedWidth(leaf)
   const px = (mm: number) => Math.round(mm * k)
@@ -582,7 +584,7 @@ function templateSpec(p: Project, leaf: Leaf, side: FaceSide): TemplateSpec {
   return {
     wPx: px(W + 2 * b),
     hPx: px(leaf.heightMm + 2 * b),
-    dpi: m.print.dpi,
+    dpi,
     pxPerMm: k,
     bleedPx: px(b),
     safePx: px(m.print.safeMm),
@@ -611,9 +613,10 @@ function templateSpec(p: Project, leaf: Leaf, side: FaceSide): TemplateSpec {
 }
 
 /** The pocket sheet's outer face, in the holder face's orientation. */
-function pocketTemplateSpec(p: Project, leaf: Leaf, pk: Pocket): TemplateSpec {
+function pocketTemplateSpec(p: Project, leaf: Leaf, pk: Pocket, dpiOverride?: number): TemplateSpec {
   const m = p.materials.find((x) => x.id === pk.materialId) ?? materialOf(p, leaf)
-  const k = m.print.dpi / 25.4
+  const dpi = dpiOverride ?? m.print.dpi
+  const k = dpi / 25.4
   const b = m.print.bleedMm
   const px = (mm: number) => Math.round(mm * k)
   const lr = (e: 'fore' | 'binding') => ((e === 'fore') === (pk.side === 'front') ? 'right' : 'left')
@@ -624,7 +627,7 @@ function pocketTemplateSpec(p: Project, leaf: Leaf, pk: Pocket): TemplateSpec {
   return {
     wPx: px(pk.widthMm + 2 * b),
     hPx: px(pk.heightMm + 2 * b),
-    dpi: m.print.dpi,
+    dpi,
     pxPerMm: k,
     bleedPx: px(b),
     safePx: px(m.print.safeMm),
@@ -638,16 +641,17 @@ function pocketTemplateSpec(p: Project, leaf: Leaf, pk: Pocket): TemplateSpec {
   }
 }
 
-function discTemplateSpec(p: Project, d: Disc): TemplateSpec {
+function discTemplateSpec(p: Project, d: Disc, dpiOverride?: number): TemplateSpec {
   const pr = DISC_PRINT
-  const k = pr.dpi / 25.4
+  const dpi = dpiOverride ?? pr.dpi
+  const k = dpi / 25.4
   const b = pr.bleedMm
   const px = (mm: number) => Math.round(mm * k)
   const c = px(b + d.diameterMm / 2)
   return {
     wPx: px(d.diameterMm + 2 * b),
     hPx: px(d.diameterMm + 2 * b),
-    dpi: pr.dpi,
+    dpi,
     pxPerMm: k,
     bleedPx: px(b),
     safePx: px(pr.safeMm),
@@ -667,6 +671,18 @@ export async function createPsd(leafId: string, side: FaceSide, overwrite = fals
   const pk = pocketById(P(), leafId)
   if (!dir || (!leaf && !disc && !pk)) return null
   const face = faceOf(P(), leafId, disc || pk ? 'front' : side)!
+  // vector files and layout documents have templates of their own
+  const kind = face.psd ? faceFileKind(face.psd) : 'psd'
+  if (kind === 'vector') return createVectorFace(leafId, side, overwrite)
+  if (kind === 'layout') {
+    if (overwrite) {
+      S().toast(`${faceName(P(), leafId, side)} is page ${(face.page ?? 0) + 1} of ${face.psd}: make a fresh one with Lay Out in DesignCraft`, 'error')
+      return null
+    }
+    const [lst] = await api.fs.stat(dir, [face.psd!])
+    if (!lst.exists) throw new Error(`${face.psd} not found`)
+    return face.psd
+  }
   const rel = face.psd ?? (disc ? discPsdPath(disc) : pk ? pocketPsdPath(pk.leaf, pk.pocket) : defaultPsdPath(leaf!, side))
   const [st] = await api.fs.stat(dir, [rel])
   if (st.exists && !overwrite) {
@@ -702,6 +718,229 @@ export async function revealFace(leafId: string, side: FaceSide) {
   await api.editor.reveal(dir, face.psd ?? 'faces')
 }
 
+// ---------------------------------------------------------------- VectorCraft / DesignCraft
+// A face file may be a vector file (one artboard per face, edited in VectorCraft or Illustrator) or a page of a
+// layout document (DesignCraft / InDesign IDML: one document for the whole booklet, a page per face).
+
+/** Trim size and bleed of a face, mm. */
+export function faceBox(p: Project, id: string, side: FaceSide): { wMm: number; hMm: number; bleedMm: number } | null {
+  const leaf = p.leaves.find((l) => l.id === id)
+  if (leaf) return { wMm: unfoldedWidth(leaf), hMm: leaf.heightMm, bleedMm: materialOf(p, leaf).print.bleedMm }
+  const d = discById(p, id)
+  if (d) return { wMm: d.diameterMm, hMm: d.diameterMm, bleedMm: DISC_PRINT.bleedMm }
+  const pk = pocketById(p, id)
+  if (pk) {
+    const m = p.materials.find((x) => x.id === pk.pocket.materialId) ?? materialOf(p, pk.leaf)
+    return { wMm: pk.pocket.widthMm, hMm: pk.pocket.heightMm, bleedMm: m.print.bleedMm }
+  }
+  void side
+  return null
+}
+
+function specOf(p: Project, id: string, side: FaceSide, dpi?: number): TemplateSpec | null {
+  const leaf = p.leaves.find((l) => l.id === id)
+  if (leaf) return templateSpec(p, leaf, side, dpi)
+  const d = discById(p, id)
+  if (d) return discTemplateSpec(p, d, dpi)
+  const pk = pocketById(p, id)
+  return pk ? pocketTemplateSpec(p, pk.leaf, pk.pocket, dpi) : null
+}
+
+/** The face order of a layout document: leaves front then back in reading order, then pockets, then disc labels. */
+export function layoutFaces(p: Project): { id: string; side: FaceSide; face: Face; label: string }[] {
+  return [
+    ...p.leaves.flatMap((l) => (['front', 'back'] as FaceSide[]).map((side) => ({ id: l.id, side, face: l.faces[side], label: faceName(p, l.id, side) }))),
+    ...allPockets(p).map(({ pocket }) => ({ id: pocket.id, side: 'front' as FaceSide, face: pocket.face, label: faceName(p, pocket.id, 'front') })),
+    ...(p.discs ?? []).map((d) => ({ id: d.id, side: 'front' as FaceSide, face: d.face, label: faceName(p, d.id, 'front') }))
+  ]
+}
+
+const GUIDES_DPI = 150
+const b64 = (buf: ArrayBuffer) => {
+  const u = new Uint8Array(buf)
+  let s = ''
+  for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000))
+  return btoa(s)
+}
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
+
+/** A face template as SVG in mm (bleed box): paper and guides on _ layers (left out of the preview), an empty Artwork layer. */
+async function vectorTemplateSvg(p: Project, id: string, side: FaceSide): Promise<string> {
+  const box = faceBox(p, id, side)!
+  const spec = specOf(p, id, side, GUIDES_DPI)!
+  const guides = await call<ArrayBuffer>('guides', spec)
+  const W = +(box.wMm + 2 * box.bleedMm).toFixed(3)
+  const H = +(box.hMm + 2 * box.bleedMm).toFixed(3)
+  const L = (name: string, body: string, locked = true) =>
+    `<g id="${esc(name.replace(/\W+/g, '-'))}" inkscape:groupmode="layer" inkscape:label="${esc(name)}"${locked ? ' sodipodi:insensitive="true"' : ''}>${body}</g>`
+  return [
+    `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" width="${W}mm" height="${H}mm" viewBox="0 0 ${W} ${H}">`,
+    `<title>${esc(spec.label)}</title>`,
+    L('_PAPER', `<rect x="0" y="0" width="${W}" height="${H}" fill="${esc(spec.paper)}"/>`),
+    L('Artwork', '', false),
+    L('_GUIDES (hidden from preview)', `<image x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="none" href="data:image/png;base64,${b64(guides)}" xlink:href="data:image/png;base64,${b64(guides)}"/>`),
+    '</svg>'
+  ].join('\n')
+}
+
+const pathWithExt = (rel: string, ext: string) => rel.replace(/\.[^./]+$/, ext)
+function defaultArtPath(p: Project, id: string, side: FaceSide, ext: string): string {
+  const leaf = p.leaves.find((l) => l.id === id)
+  const d = discById(p, id)
+  const pk = pocketById(p, id)
+  return pathWithExt(leaf ? defaultPsdPath(leaf, side) : d ? discPsdPath(d) : pocketPsdPath(pk!.leaf, pk!.pocket), ext)
+}
+
+/** Give a face a new VectorCraft file at its exact size (bleed box, guides on a locked _GUIDES layer). */
+export async function createVectorFace(id: string, side: FaceSide, overwrite = false): Promise<string | null> {
+  const { dir } = S()
+  const face = faceOf(P(), id, side)
+  if (!dir || !face) return null
+  const cur = face.psd
+  if (cur && faceFileKind(cur) === 'vector' && !overwrite) {
+    const [st] = await api.fs.stat(dir, [cur])
+    if (st.exists) return cur
+  }
+  let rel = cur && faceFileKind(cur) === 'vector' && /\.(vectorcraft|drawcraft)$/i.test(cur) ? cur : defaultArtPath(P(), id, side, '.vectorcraft')
+  const [st] = await api.fs.stat(dir, [rel, ...(cur ? [cur] : [])])
+  if (st.exists) {
+    if (!(await api.dialog.confirm('Replace the VectorCraft file with a fresh template?', `${rel}\nAll artwork in it will be lost.`, 'Replace'))) return null
+  } else if (cur && faceFileKind(cur) !== 'vector') {
+    if (!(await api.dialog.confirm(`Use a new VectorCraft file for ${faceName(P(), id, side)}?`, `It uses ${cur}${face.page ? ` (page ${face.page + 1})` : ''} now. That file is kept.`, 'Use VectorCraft'))) return null
+  }
+  await api.craft.createVector(dir, rel, await vectorTemplateSvg(P(), id, side))
+  editFace(id, side, (f) => {
+    f.psd = rel
+    delete f.page
+  })
+  S().toast(`Created ${rel}`)
+  void refreshFace(id, side)
+  return rel
+}
+
+export async function openFaceInVectorCraft(id: string, side: FaceSide) {
+  const { dir } = S()
+  if (!dir) return
+  const rel = await createVectorFace(id, side)
+  if (!rel) return
+  const err = await api.editor.open(dir, rel)
+  if (err) S().toast(`Could not open VectorCraft: ${err}`, 'error')
+  else S().set('hint', `Opened ${rel} in VectorCraft. Save there and the preview updates.`)
+}
+
+/**
+ * One DesignCraft document for the whole booklet: a page per face (layoutFaces order) at its own size, the face guides
+ * on a locked non-printing layer, fold lines as ruler guides. Faces without art (or all of them) are linked to their page.
+ */
+export async function createLayoutDoc(opts: { all?: boolean; overwrite?: boolean; path?: string } = {}): Promise<{ path: string; pages: number; linked: number } | null> {
+  const { dir } = S()
+  if (!dir) return null
+  const p = P()
+  const faces = layoutFaces(p)
+  if (!faces.length) throw new Error('The booklet has no faces')
+  let rel = opts.path ?? `faces/${slug(p.name) || 'booklet'}-layout.designcraft`
+  if (!/\.designcraft$/i.test(rel)) rel += '.designcraft'
+  const [st] = await api.fs.stat(dir, [rel])
+  if (st.exists && !opts.overwrite) {
+    if (!(await api.dialog.confirm('Replace the layout document?', `${rel}\nAll artwork in it will be lost. Faces linked to it get fresh pages.`, 'Replace'))) return null
+  }
+  S().toast(`Building ${faces.length} DesignCraft pages…`)
+  const pages = await Promise.all(
+    faces.map(async ({ id, side }) => {
+      const box = faceBox(p, id, side)!
+      const leaf = p.leaves.find((l) => l.id === id)
+      const guides = await call<ArrayBuffer>('guides', specOf(p, id, side, GUIDES_DPI)!)
+      return { wMm: box.wMm, hMm: box.hMm, guides, folds: leaf ? faceFolds(leaf, side).map((f) => f.x) : [] }
+    })
+  )
+  const bleed = Math.max(...faces.map((f) => faceBox(p, f.id, f.side)!.bleedMm))
+  const safe = Math.min(...p.leaves.map((l) => materialOf(p, l).print.safeMm), 5)
+  await api.craft.createLayout(dir, rel, pages, bleed, safe, p.name)
+  let linked = 0
+  edit((x) => {
+    layoutFaces(x).forEach(({ face }, i) => {
+      if (opts.all || !face.psd || face.psd === rel) {
+        face.psd = rel
+        face.page = i
+        linked++
+      }
+    })
+  })
+  S().toast(`Created ${rel}: ${faces.length} pages, ${linked} face${linked === 1 ? '' : 's'} linked`)
+  await reloadAllPreviews()
+  return { path: rel, pages: faces.length, linked }
+}
+
+export async function openLayoutInDesignCraft(opts: { all?: boolean } = {}) {
+  const { dir } = S()
+  if (!dir) return
+  const existing = layoutFaces(P()).find((f) => f.face.psd && faceFileKind(f.face.psd) === 'layout')?.face.psd
+  const rel = existing ?? (await createLayoutDoc(opts))?.path
+  if (!rel) return
+  const err = await api.editor.open(dir, rel)
+  if (err) S().toast(`Could not open DesignCraft: ${err}`, 'error')
+  else S().set('hint', `Opened ${rel} in DesignCraft. Save there and the faces update.`)
+}
+
+/**
+ * Use an existing DesignCraft / InDesign (IDML, INDD) document for the booklet: page i becomes face i (layoutFaces order),
+ * starting at face `from`. Returns the pages that don't match their face's size.
+ */
+export async function linkLayoutDoc(src?: string, opts: { from?: number; onlyEmpty?: boolean } = {}) {
+  const { dir } = S()
+  if (!dir) return null
+  const got = await api.craft.importFile(dir, src, 'layout')
+  if (!got) return null
+  const { pages } = await api.craft.render(dir, got.rel, 0)
+  const faces = layoutFaces(P())
+  const from = Math.max(0, opts.from ?? 0)
+  const n = Math.min(pages.length, faces.length - from)
+  const mismatches: string[] = []
+  edit((x) => {
+    const fs = layoutFaces(x)
+    for (let i = 0; i < n; i++) {
+      const f = fs[from + i]
+      if (opts.onlyEmpty && f.face.psd) continue
+      f.face.psd = got.rel
+      f.face.page = i
+      const box = faceBox(x, f.id, f.side)!
+      const pg = pages[i]
+      if (Math.abs(pg.wMm - box.wMm) > 0.5 || Math.abs(pg.hMm - box.hMm) > 0.5)
+        mismatches.push(`page ${i + 1} is ${pg.wMm}×${pg.hMm} mm, ${f.label} is ${Math.round(box.wMm * 10) / 10}×${Math.round(box.hMm * 10) / 10} mm`)
+    }
+  })
+  const extra = pages.length - n
+  const notes = [...got.warnings, ...(extra > 0 ? [`${extra} page${extra > 1 ? 's' : ''} past the last face not used`] : []), ...mismatches]
+  S().toast(`${got.rel}: ${n} page${n === 1 ? '' : 's'} linked to faces${mismatches.length ? `, ${mismatches.length} of a different size` : ''}`, mismatches.length ? 'error' : undefined)
+  await reloadAllPreviews()
+  return { path: got.rel, pages: pages.length, linked: n, notes }
+}
+
+/** Use any art file for one face (PSD, vector file or a layout document page); a dialog when src is empty. */
+export async function linkFaceFile(id: string, side: FaceSide, src?: string, page?: number) {
+  const { dir } = S()
+  if (!dir || !faceOf(P(), id, side)) return null
+  const got = await api.craft.importFile(dir, src, 'any')
+  if (!got) return null
+  editFace(id, side, (f) => {
+    f.psd = got.rel
+    if (page && faceFileKind(got.rel) !== 'psd') f.page = page
+    else delete f.page
+  })
+  await refreshFace(id, side)
+  for (const w of got.warnings) S().toast(w)
+  return { path: got.rel, page: faceOf(P(), id, side)?.page ?? 0 }
+}
+
+/** Which artboard (vector file) or page (layout document) a face shows, 0-based. */
+export async function setFacePage(id: string, side: FaceSide, page: number) {
+  editFace(id, side, (f) => {
+    if (page > 0) f.page = Math.round(page)
+    else delete f.page
+  })
+  await refreshFace(id, side)
+}
+
 const inflight = new Map<string, Promise<void>>()
 export function refreshFace(leafId: string, side: FaceSide): Promise<void> {
   const key = faceKey(leafId, side)
@@ -712,6 +951,31 @@ export function refreshFace(leafId: string, side: FaceSide): Promise<void> {
     if (!dir || !face || !rel) return
     S().setRuntime(key, { busy: true, error: undefined })
     try {
+      const kind = faceFileKind(rel)
+      if (kind === 'vector' || kind === 'layout') {
+        const [st] = await api.fs.stat(dir, [rel])
+        if (!st.exists) throw new Error(`${rel} not found`)
+        // VectorCraft converts the artboard to a layered PSD; DesignCraft renders the page with the document bleed
+        const cr = await api.craft.render(dir, rel, face.page ?? 0)
+        const box = faceBox(P(), leafId, side)
+        const req: ReadRequest = {
+          psd: kind === 'vector' ? cr.data : null,
+          png: kind === 'layout' ? cr.data : null,
+          pngNewer: false,
+          source: kind === 'vector' && face.source !== 'png' ? face.source : 'layers',
+          fileMtime: st.mtime,
+          maxPx: 2400,
+          fit: box ? { ...box, srcBleedMm: cr.bleedMm } : undefined,
+          format: kind,
+          page: cr.page,
+          pages: cr.pages.length,
+          warnings: cr.warnings
+        }
+        const res = await call<{ png: ArrayBuffer; masks: Record<string, ArrayBuffer>; info: import('@shared/types').PsdInfo }>('read', req, [cr.data])
+        await api.preview.write(dir, key, res.png, res.info, res.masks)
+        S().setRuntime(key, { busy: false, rev: (S().runtime[key]?.rev ?? 0) + 1, info: res.info })
+        return
+      }
       const png = sidecarPng(rel)
       const [ps, pn] = await api.fs.stat(dir, [rel, png])
       if (!ps.exists) throw new Error(`${rel} not found`)
@@ -723,7 +987,7 @@ export function refreshFace(leafId: string, side: FaceSide): Promise<void> {
         fileMtime: ps.mtime,
         maxPx: 2400
       }
-      const transfer = [req.psd, ...(req.png ? [req.png] : [])]
+      const transfer = [req.psd!, ...(req.png ? [req.png] : [])]
       const res = await call<{ png: ArrayBuffer; masks: Record<string, ArrayBuffer>; info: import('@shared/types').PsdInfo }>('read', req, transfer)
       await api.preview.write(dir, key, res.png, res.info, res.masks)
       const prev = S().runtime[key]?.rev ?? 0

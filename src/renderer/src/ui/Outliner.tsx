@@ -5,6 +5,13 @@ import * as C from '../store/commands'
 import { S, useStore } from '../store/store'
 import { showMenu } from './ContextMenu'
 import { addItems, discItems, faceItems, leafItems, pocketItems } from './menus'
+import { faceFileKind } from '@shared/defaults'
+
+/** Short tag for a face file: psd, vec (artboard), dc p3 (layout page). */
+const fileTag = (rel: string, page?: number) => {
+  const k = faceFileKind(rel)
+  return k === 'vector' ? (page ? `vec ${page + 1}` : 'vec') : k === 'layout' ? `p${(page ?? 0) + 1}` : 'psd'
+}
 import { StatusIcon } from './StatusIcon'
 
 export function MatDot({ m }: { m: Material }) {
@@ -146,7 +153,7 @@ export function Outliner() {
                       </span>
                       <span className="grow">{side === 'front' ? 'Front' : 'Back'}</span>
                       {notes > 0 && <span className="tag" title="Open notes">✎{notes}</span>}
-                      <span className="tag">{f.psd ? 'psd' : '—'}</span>
+                      <span className="tag">{f.psd ? fileTag(f.psd, f.page) : '—'}</span>
                     </div>
                   )
                 })}

@@ -1,5 +1,5 @@
-import { MATERIAL_PRESETS, RING_PRESETS, SIZE_PRESETS } from '@shared/defaults'
-import type { FaceSide, FaceSource } from '@shared/types'
+import { faceFileKind, MATERIAL_PRESETS, RING_PRESETS, SIZE_PRESETS } from '@shared/defaults'
+import type { Face, FaceSide, FaceSource, PsdInfo } from '@shared/types'
 import { faceKey, pocketById, pocketLabel, unfoldedWidth } from '../model/geometry'
 import { LIGHTS } from '../three/lights'
 import type { Light3D } from '../store/store'
@@ -105,16 +105,42 @@ export function leafItems(id: string): MenuItem[] {
   ]
 }
 
+/** "Open in …" for a face file: the app that edits it. */
+export function openLabel(f: Face, none = 'Create PSD & Open'): string {
+  const k = f.psd ? faceFileKind(f.psd) : null
+  return k === 'vector' ? 'Open in VectorCraft' : k === 'layout' ? `Open in DesignCraft (page ${(f.page ?? 0) + 1})` : f.psd ? 'Open in Editor' : none
+}
+
+/** Art-file items shared by leaf faces, disc labels and pockets: VectorCraft file, another file, artboard / page. */
+function artItems(id: string, side: FaceSide, f: Face, info: PsdInfo | null | undefined): MenuItem[] {
+  const k = f.psd ? faceFileKind(f.psd) : null
+  const n = info?.pages ?? 0
+  return [
+    { label: k === 'vector' ? 'Open in VectorCraft' : 'New VectorCraft File & Open', action: () => void C.openFaceInVectorCraft(id, side) },
+    { label: 'Use Art File (PSD, AI, SVG, PDF, DesignCraft, InDesign)…', action: () => void C.linkFaceFile(id, side) },
+    ...(k === 'vector' || k === 'layout'
+      ? [
+          {
+            label: k === 'vector' ? 'Artboard' : 'Page',
+            disabled: n < 2,
+            submenu: Array.from({ length: Math.min(n, 200) }, (_, i) => ({ label: `${k === 'vector' ? 'Artboard' : 'Page'} ${i + 1}`, checked: (f.page ?? 0) === i, action: () => void C.setFacePage(id, side, i) }))
+          } as MenuItem
+        ]
+      : [])
+  ]
+}
+
 export function faceItems(id: string, side: FaceSide, at?: { x: number; y: number }): MenuItem[] {
   const l = leaf(id)
   const f = l.faces[side]
   const rt = S().runtime[faceKey(id, side)]
   return [
-    { label: f.psd ? 'Open in Editor' : 'Create PSD & Open', shortcut: 'E', action: () => void C.openFace(id, side) },
+    { label: openLabel(f), shortcut: 'E', action: () => void C.openFace(id, side) },
     { label: 'Reload Preview', shortcut: 'R', disabled: !f.psd, action: () => void C.refreshFace(id, side) },
     { label: 'Reveal in Folder', action: () => void C.revealFace(id, side) },
+    ...artItems(id, side, f, rt?.info),
     {
-      label: 'PSD Info',
+      label: 'File Info',
       disabled: !rt?.info,
       action: () => {
         S().select({ leafId: id, side })
@@ -172,6 +198,7 @@ export function discItems(id: string): MenuItem[] {
     { label: d.face.psd ? 'Open Label in Editor' : 'Create Label PSD & Open', action: () => void R('disc_psd', { disc: id, open: true }) },
     { label: 'Reveal Label File', disabled: !d.face.psd, action: () => void C.revealFace(id, 'front') },
     { label: 'Reload Label Preview', disabled: !d.face.psd, action: () => void C.refreshFace(id, 'front') },
+    ...artItems(id, 'front', d.face, S().runtime[faceKey(id, 'front')]?.info),
     {
       label: 'Status',
       submenu: C.STATUSES.map((s) => ({ label: `${s.glyph}  ${s.label}`, checked: d.face.status === s.id, action: () => C.setStatus(id, 'front', s.id) }))
@@ -206,8 +233,9 @@ export function pocketItems(id: string): MenuItem[] {
   const k = f.pocket
   const discs = p.discs ?? []
   return [
-    { label: k.face.psd ? 'Open Pocket Art in Editor' : 'Create Pocket PSD & Open', action: () => void C.openFace(id, 'front') },
+    { label: k.face.psd ? openLabel(k.face) : 'Create Pocket PSD & Open', action: () => void C.openFace(id, 'front') },
     { label: 'Reload Pocket Preview', disabled: !k.face.psd, action: () => void C.refreshFace(id, 'front') },
+    ...artItems(id, 'front', k.face, S().runtime[faceKey(id, 'front')]?.info),
     { label: 'Select Pocket', action: () => (S().select({ leafId: f.leaf.id, side: k.side, pocketId: id }), S().set('tab', 'item')) },
     { sep: true },
     {
@@ -517,6 +545,21 @@ export function fileItems(): MenuItem[] {
         })
     },
     { label: 'Reveal Project Folder', disabled: !s.project, action: () => void R('reveal_project_folder') },
+    {
+      label: 'DesignCraft / InDesign',
+      disabled: !s.project,
+      submenu: s.project
+        ? (() => {
+            const doc = C.layoutFaces(s.project).find((f) => f.face.psd && faceFileKind(f.face.psd) === 'layout')?.face.psd
+            return [
+              { label: doc ? 'Open Booklet Layout in DesignCraft' : 'Lay Out Booklet in DesignCraft', action: () => void C.openLayoutInDesignCraft() },
+              { label: 'Open Layout Document as Booklet (DesignCraft, IDML, InDesign)…', action: () => void R('link_layout', {}) },
+              { sep: true } as MenuItem,
+              { label: 'New Layout Document, Every Face…', action: () => void R('create_layout', { all: true, open: true }) }
+            ] as MenuItem[]
+          })()
+        : []
+    },
     {
       label: 'Ring Binding',
       disabled: !s.project,

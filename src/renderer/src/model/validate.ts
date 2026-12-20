@@ -152,14 +152,14 @@ export function validate(p: Project, infos: Record<string, { info?: PsdInfo | nu
     for (const side of ['front', 'back'] as FaceSide[]) {
       const f = leaf.faces[side]
       if ((f.status === 'final' || f.status === 'approved') && !f.psd)
-        out.push({ level: 'warn', msg: `${n} ${side}: marked ${f.status} but has no PSD`, leafId: leaf.id, side })
+        out.push({ level: 'warn', msg: `${n} ${side}: marked ${f.status} but has no art file`, leafId: leaf.id, side })
       const info = infos[faceKey(leaf.id, side)]?.info
       if (f.psd && info) {
         const ex = expectedPx(p, leaf)
         const ratioOk = Math.abs(info.width / info.height - ex.w / ex.h) < 0.01
         if (!ratioOk)
           out.push({ level: 'warn', msg: `${n} ${side}: PSD is ${info.width}×${info.height}px, leaf needs ${ex.w}×${ex.h}px (shape changed since the template was made)`, leafId: leaf.id, side })
-        else if (info.width < ex.w * 0.97)
+        else if ((info.format ?? 'psd') === 'psd' && info.width < ex.w * 0.97)
           out.push({ level: 'info', msg: `${n} ${side}: PSD is below ${materialOf(p, leaf).print.dpi}dpi (${info.width}px wide, expected ${ex.w}px)`, leafId: leaf.id, side })
       }
       const open = f.notes.filter((x) => !x.resolved).length
@@ -191,7 +191,7 @@ export function validate(p: Project, infos: Record<string, { info?: PsdInfo | nu
         out.push({ level: 'error', msg: `${n} covers a ring hole on "${ln}". Move it toward the fore edge`, leafId: on.leaf.id })
     }
     const info = infos[faceKey(d.id, 'front')]?.info
-    if (d.face.psd && info) {
+    if (d.face.psd && info && (info.format ?? 'psd') === 'psd') {
       const ex = Math.round(((d.diameterMm + 2 * DISC_PRINT.bleedMm) * DISC_PRINT.dpi) / 25.4)
       if (Math.abs(info.width - ex) > 4 || Math.abs(info.height - ex) > 4)
         out.push({ level: 'warn', msg: `${n}: label PSD is ${info.width}×${info.height}px, a Ø${fmt(d.diameterMm)} disc needs ${ex}×${ex}px` })

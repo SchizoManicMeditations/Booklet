@@ -1,4 +1,4 @@
-import type { Disc, Face, FinishChannel, Leaf, Material, Pocket, PrintSettings, Project, RingBinding } from './types'
+import type { FaceFileKind, Disc, Face, FinishChannel, Leaf, Material, Pocket, PrintSettings, Project, RingBinding } from './types'
 
 export const uid = (): string =>
   (globalThis.crypto?.randomUUID?.() ?? Math.random().toString(16).slice(2) + Date.now().toString(16))
@@ -146,3 +146,11 @@ export function newPocket(materialId: string, init: Partial<Pocket> = {}): Pocke
 
 /** Bump when the PSD compositor changes what it draws, so cached previews are rebuilt. 2: fill layers, shapes, layer styles. */
 export const PSD_RENDERER = 2
+
+/** Face files VectorCraft opens (one artboard per face; Illustrator .ai is PDF-compatible). */
+export const VECTOR_EXT = /\.(vectorcraft|drawcraft|ai|ait|svg|svgz|pdf|eps|afdesign)$/i
+/** Layout documents DesignCraft opens (one page per face). InDesign .indd is converted to a .designcraft copy on link. */
+export const LAYOUT_EXT = /\.(designcraft|idml|indd|indt)$/i
+export const PSD_EXT = /\.ps[db]$/i
+export const faceFileKind = (rel: string): FaceFileKind | null =>
+  PSD_EXT.test(rel) ? 'psd' : VECTOR_EXT.test(rel) ? 'vector' : LAYOUT_EXT.test(rel) ? 'layout' : null

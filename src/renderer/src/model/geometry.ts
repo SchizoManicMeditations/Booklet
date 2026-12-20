@@ -85,7 +85,7 @@ export function faceFolds(leaf: Leaf, side: FaceSide) {
 export const materialOf = (p: Project, leaf: Leaf): Material =>
   p.materials.find((m) => m.id === leaf.materialId) ?? p.materials[0]
 
-const slug = (s: string) =>
+export const slug = (s: string) =>
   s
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')

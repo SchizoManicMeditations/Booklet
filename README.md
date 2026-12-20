@@ -38,6 +38,24 @@ On Windows, install Node LTS and run `npm install` then `npm start`.
   - `#white`: white ink under the art; on clear stock, art without white under it stays see-through. Not printed as colour.
   - `#diecut`: kiss-cut lines (stickers); shown as grooves in 3D and as lines in 2D, not printed.
 
+### Illustrator / InDesign (VectorCraft and DesignCraft)
+A face's art can also be a vector file or a page of a layout document. The app renders them with the apps' command-line
+tools (`vectorcraft-cli`, `designcraft-cli`), found on PATH, as a Flatpak (`ai.storyteller.*`) or in the usual install
+folder. Set the commands in **Preferences → VectorCraft & DesignCraft** if they are somewhere else (e.g. on Windows).
+- **Vector files, one artboard per face** (like a PSD): right-click a face → **New VectorCraft File & Open** makes an
+  exact-size `.vectorcraft` (artboard = bleed box, paper and guides on locked `_PAPER` / `_GUIDES` layers). Illustrator
+  `.ai`, `.svg`, `.pdf`, `.eps` work through **Use Art File…**. The PSD conventions above apply: `_` layers are left out,
+  and `#cut`, `#foil`, `#spotuv`, `#emboss`, `#white`, `#diecut` layer names work. An artboard drawn at trim size gets
+  an empty bleed. **Artboard** picks which artboard of a multi-artboard file a face shows.
+- **One layout document for the whole booklet, one page per face**: **File → DesignCraft / InDesign → Lay Out Booklet in
+  DesignCraft** makes `faces/<booklet>-layout.designcraft`. It has a page per face, in order (leaves front, back; then
+  pockets; then disc labels), each at its own size. The face guides sit on a locked, non-printing `_Booklet guides` layer,
+  and folds are ruler guides. Faces without art are linked to their page. Save in DesignCraft and every linked face updates.
+- **Open Layout Document as Booklet…** links an existing `.designcraft`, `.idml` or InDesign `.indd` document's pages
+  to the faces, in the same order. It reports pages of a different size. `.indd` is converted to a `.designcraft` copy,
+  because DesignCraft can't save `.indd`.
+- Files from outside the booklet are copied into `faces/`, so versions and packs carry them.
+
 ### Pockets, tabs and die-cuts
 - **Leaf → Pocket** (or the Pockets section in the inspector) glues a pocket on a face: material, opening edge, glue strip,
   thumb notch. Put a disc in with **Put Disc Inside**, add insert cards with sizes; the Checks tab tells you whether they fit

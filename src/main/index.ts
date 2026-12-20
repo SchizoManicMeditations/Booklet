@@ -5,8 +5,9 @@ import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { watch, type FSWatcher } from 'chokidar'
-import { newProject } from '@shared/defaults'
-import type { AppSettings, FileStat, McpStatus, MoodInboxEntry, Project, ProjectOpenResult, PsdInfo, ToolResult, ToolSpec } from '@shared/types'
+import { faceFileKind, newProject } from '@shared/defaults'
+import type { AppSettings, CraftRender, FileStat, McpStatus, MoodInboxEntry, Project, ProjectOpenResult, PsdInfo, ToolResult, ToolSpec } from '@shared/types'
+import { convertLayout, craftStatus, createLayout, createVector, openInApp, renderCraft, setCraftCommands, type LayoutPageSpec } from './crafts'
 import { McpServer } from './mcp'
 import { checkForUpdates } from './updater'
 import { VersionStore } from './versions'
@@ -42,6 +43,7 @@ async function loadSettings() {
     /* first run */
   }
   if (!settings.author) settings.author = process.env.USER || process.env.USERNAME || 'me'
+  setCraftCommands(settings)
 }
 async function saveSettings() {
   await fs.mkdir(path.dirname(settingsFile()), { recursive: true })
@@ -178,7 +180,7 @@ function registerIpc() {
       ignored: (p: string) => /\.tmp-[\d-]+$|~$|\.swp$/.test(p)
     })
     const send = (abs: string) => {
-      if (!/\.(psd|psb|png)$/i.test(abs)) return
+      if (!/\.(psd|psb|png)$/i.test(abs) && !faceFileKind(abs)) return
       win?.webContents.send('face-file-changed', path.relative(dir, abs).split(path.sep).join('/'))
     }
     watcher.on('add', send).on('change', send)
@@ -219,6 +221,9 @@ function registerIpc() {
 
   ipcMain.handle('editor:open', async (_e, dir: string, rel: string) => {
     const abs = inside(dir, rel)
+    // vector files and layout documents open in VectorCraft / DesignCraft; the editor command is for PSDs
+    const kind = faceFileKind(rel)
+    if (kind === 'vector' || kind === 'layout') return openInApp(kind === 'vector' ? 'vectorcraft' : 'designcraft', abs, dir, (f) => shell.openPath(f))
     const cmd = settings.editorCommand.trim()
     if (!cmd) {
       const err = await shell.openPath(abs)
@@ -247,8 +252,63 @@ function registerIpc() {
   ipcMain.handle('settings:get', async () => settings)
   ipcMain.handle('settings:set', async (_e, patch: Partial<AppSettings>) => {
     settings = { ...settings, ...patch }
+    setCraftCommands(settings)
     await saveSettings()
     return settings
+  })
+
+  // ---------- VectorCraft / DesignCraft face files (main/crafts.ts) ----------
+  ipcMain.handle('craft:status', async () => craftStatus())
+  ipcMain.handle('craft:render', async (_e, dir: string, rel: string, page: number): Promise<CraftRender> => {
+    const kind = faceFileKind(rel)
+    if (kind !== 'vector' && kind !== 'layout') throw new Error(`${rel} is not a vector file or layout document`)
+    return renderCraft(dir, inside(dir, rel), rel, kind, page)
+  })
+  ipcMain.handle('craft:create-vector', async (_e, dir: string, rel: string, svg: string) => createVector(dir, inside(dir, rel), svg))
+  ipcMain.handle('craft:create-layout', async (_e, dir: string, rel: string, pages: LayoutPageSpec[], bleedMm: number, safeMm: number, title: string) =>
+    createLayout(dir, inside(dir, rel), pages, bleedMm, safeMm, title)
+  )
+  /** Bring a face file into the booklet: a dialog when src is empty; files outside faces/ are copied in, InDesign files converted. */
+  ipcMain.handle('craft:import', async (_e, dir: string, src: string | undefined, kind: 'any' | 'layout') => {
+    inside(dir, '.')
+    let abs = src ? path.resolve(dir, src.replace(/^~(?=$|[\\/])/, app.getPath('home'))) : ''
+    if (!abs) {
+      const layout = { name: 'Layout documents (DesignCraft, InDesign, IDML)', extensions: ['designcraft', 'idml', 'indd', 'indt'] }
+      const r = await dialog.showOpenDialog(win!, {
+        title: kind === 'layout' ? 'Open a layout document: its pages become the booklet faces, in order' : 'Choose the art file for this face',
+        properties: ['openFile'],
+        filters:
+          kind === 'layout'
+            ? [layout]
+            : [
+                { name: 'Art files', extensions: ['psd', 'psb', 'vectorcraft', 'drawcraft', 'ai', 'ait', 'svg', 'svgz', 'pdf', 'eps', 'afdesign', 'designcraft', 'idml', 'indd', 'indt'] },
+                { name: 'Photoshop / PhotoCraft', extensions: ['psd', 'psb'] },
+                { name: 'Vector (VectorCraft, Illustrator, SVG, PDF)', extensions: ['vectorcraft', 'drawcraft', 'ai', 'ait', 'svg', 'svgz', 'pdf', 'eps', 'afdesign'] },
+                layout
+              ]
+      })
+      if (r.canceled || !r.filePaths[0]) return null
+      abs = r.filePaths[0]
+    }
+    if (!existsSync(abs)) throw new Error(`${src} not found`)
+    const fk = faceFileKind(abs)
+    if (!fk) throw new Error(`${path.basename(abs)}: not a PSD, vector file or layout document`)
+    if (kind === 'layout' && fk !== 'layout') throw new Error(`${path.basename(abs)} is not a layout document (.designcraft, .idml, .indd)`)
+    const faces = path.join(dir, 'faces')
+    const indesign = /\.ind[dt]$/i.test(abs)
+    const warnings: string[] = []
+    if (abs.startsWith(faces + path.sep) && !indesign) return { rel: path.relative(dir, abs).split(path.sep).join('/'), warnings }
+    // copy (or convert) into faces/ so versions and packs carry it
+    const stem = fileSafe(path.basename(abs).replace(/\.[^.]+$/, '')) || 'art'
+    const ext = indesign ? '.designcraft' : path.extname(abs).toLowerCase()
+    let out = path.join(faces, stem + ext)
+    for (let i = 2; existsSync(out); i++) out = path.join(faces, `${stem}-${i}${ext}`)
+    await fs.mkdir(faces, { recursive: true })
+    if (indesign) {
+      warnings.push(...(await convertLayout(dir, abs, out)))
+      warnings.unshift(`InDesign file converted to ${path.basename(out)} (edit that one in DesignCraft)`)
+    } else await fs.copyFile(abs, out)
+    return { rel: path.relative(dir, out).split(path.sep).join('/'), warnings }
   })
 
   // ---------- moodboard ----------

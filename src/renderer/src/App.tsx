@@ -10,7 +10,7 @@ import { Inspector } from './ui/Inspector'
 import { addItems, editItems, faceItems, fileItems, layoutItems, leafItems, selectionFaceItems, selectionLeafItems, viewItems } from './ui/menus'
 import * as Menus from './ui/menus'
 import { commands, run as R, runForMcp, toolSpecs } from './store/registry'
-import type { McpStatus } from '@shared/types'
+import type { CraftStatus, McpStatus } from '@shared/types'
 import type { Arrange } from './store/store'
 import { fmtUnit, useCursor, useView, V } from './store/view'
 import { Outliner } from './ui/Outliner'
@@ -599,6 +599,33 @@ function useMcpStatus() {
 
 const claudeCmd = (url: string) => `claude mcp add --transport http booklet ${url}`
 
+/** VectorCraft / DesignCraft command-line tools: found automatically, or a command set here. */
+function CraftPrefs({ setSetting }: { setSetting: (patch: { vectorcraftCommand?: string; designcraftCommand?: string }) => Promise<void> }) {
+  const settings = useStore((s) => s.settings)
+  const [st, setSt] = useState<CraftStatus | null>(null)
+  useEffect(() => void api.craft.status().then(setSt), [settings.vectorcraftCommand, settings.designcraftCommand])
+  const row = (app: 'vectorcraft' | 'designcraft', label: string, key: 'vectorcraftCommand' | 'designcraftCommand') => (
+    <>
+      <Prop label={label} title={`Command for ${app}-cli. Empty: found on PATH, as a Flatpak or in the usual install folder`}>
+        <TextField value={settings[key] ?? ''} placeholder="automatic" onChange={(v) => void setSetting({ [key]: v })} />
+      </Prop>
+      <div className="muted mono" style={{ marginTop: -2 }}>{st ? (st[app].found ? `● ${st[app].via}` : '✕ not found') : '…'}</div>
+    </>
+  )
+  return (
+    <Section id="prefs-crafts" title="VectorCraft & DesignCraft">
+      <div className="muted" style={{ lineHeight: 1.45 }}>
+        Faces can be VectorCraft / Illustrator artboards (.vectorcraft, .ai, .svg, .pdf) or pages of one DesignCraft / InDesign document (.designcraft, .idml, .indd). Their command-line tools render them.
+      </div>
+      {row('vectorcraft', 'VectorCraft', 'vectorcraftCommand')}
+      {row('designcraft', 'DesignCraft', 'designcraftCommand')}
+      <div className="muted" style={{ lineHeight: 1.45 }}>
+        e.g. <span className="mono">C:\Program Files\VectorCraft\vectorcraft-cli.exe</span>
+      </div>
+    </Section>
+  )
+}
+
 function PrefsModal({ onClose }: { onClose: () => void }) {
   const settings = useStore((s) => s.settings)
   const [mcp, setMcp] = useMcpStatus()
@@ -635,6 +662,7 @@ function PrefsModal({ onClose }: { onClose: () => void }) {
             <TextField value={settings.author} onChange={(v) => void setSetting({ author: v })} />
           </Prop>
         </Section>
+        <CraftPrefs setSetting={setSetting} />
         <Section id="prefs-mcp" title="MCP server (agents)">
           <div className="muted" style={{ lineHeight: 1.45 }}>
             Lets Claude Code or another MCP client drive this window with the same commands as the menus. It listens on 127.0.0.1 only.

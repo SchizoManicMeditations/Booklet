@@ -81,7 +81,7 @@ interface State {
   /** selected moodboard items */
   moodSel: string[]
   /** one-shot moodboard camera command: frame all / frame selection */
-  moodCamera: { n: number; kind: 'fit' | 'selection' | 'item'; id?: string }
+  moodCamera: { n: number; kind: 'fit' | 'selection' | 'item'; id?: string; /** start typing in this note */ edit?: boolean }
 
   load(dir: string, project: Project): void
   close(): void

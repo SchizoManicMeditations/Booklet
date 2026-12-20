@@ -8,6 +8,7 @@ import { ContextMenuHost, showMenu, useMenu } from './ui/ContextMenu'
 import { Check, Prop, Section, Seg, TextField } from './ui/controls'
 import { Inspector } from './ui/Inspector'
 import { addItems, editItems, faceItems, fileItems, layoutItems, leafItems, selectionFaceItems, selectionLeafItems, viewItems } from './ui/menus'
+import * as Menus from './ui/menus'
 import { commands, run as R, runForMcp, toolSpecs } from './store/registry'
 import type { McpStatus } from '@shared/types'
 import type { Arrange } from './store/store'
@@ -72,7 +73,7 @@ async function openPackFile(file: string) {
 }
 
 // exposed for scripted smoke tests (BOOKLET_AUTOTEST)
-;(window as unknown as Record<string, unknown>).__booklet = { S, C, V, R, runForMcp, open: (d: string) => api.project.open(d).then(openResult) }
+;(window as unknown as Record<string, unknown>).__booklet = { S, C, V, R, Menus, runForMcp, open: (d: string) => api.project.open(d).then(openResult) }
 
 const openResult = C.openResult
 

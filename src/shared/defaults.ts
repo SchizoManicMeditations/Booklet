@@ -143,3 +143,6 @@ export function newPocket(materialId: string, init: Partial<Pocket> = {}): Pocke
     ...init
   }
 }
+
+/** Bump when the PSD compositor changes what it draws, so cached previews are rebuilt. 2: fill layers, shapes, layer styles. */
+export const PSD_RENDERER = 2

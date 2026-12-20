@@ -513,7 +513,7 @@ function FaceSection({ leafId, side }: { leafId: string; side: FaceSide }) {
           <span>Expected</span>
           <span className="mono">{expectedPx(project, leaf).w} × {expectedPx(project, leaf).h} @{m.print.dpi}dpi</span>
           <span>Layers</span>
-          <span className="mono">{info.layerCount}{info.adjustmentLayers ? ` · ${info.adjustmentLayers} adj` : ''}</span>
+          <span className="mono">{info.layerCount}{info.styledLayers ? ` · ${info.styledLayers} styled` : ''}{info.adjustmentLayers ? ` · ${info.adjustmentLayers} adj` : ''}</span>
           <span>Composite</span>
           <span className="mono">{info.hasComposite ? (info.compositeBlank ? 'present, blank' : 'present') : 'none'}</span>
           <span>Using</span>

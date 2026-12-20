@@ -2,7 +2,8 @@
 // PSD worker: builds template PSDs and composites saved PSDs into preview PNGs.
 import { initializeCanvas, readPsd, writePsd, type Layer, type Psd } from 'ag-psd'
 import type { FaceSource, FinishChannel, PsdInfo } from '@shared/types'
-import { FINISH_CHANNELS, FINISH_UNPRINTED } from '@shared/defaults'
+import { FINISH_CHANNELS, FINISH_UNPRINTED, PSD_RENDERER } from '@shared/defaults'
+import { applyStyle, BLEND, countStyled, renderVectorLayer, vectorMaskOf, type StyleCtx } from './styles'
 
 initializeCanvas((w, h) => new OffscreenCanvas(Math.max(1, w), Math.max(1, h)) as unknown as HTMLCanvasElement)
 
@@ -233,31 +234,8 @@ function buildTemplate(s: TemplateSpec): ArrayBuffer {
 
 // ---------------------------------------------------------------- compositing
 
-const BLEND: Record<string, GlobalCompositeOperation> = {
-  normal: 'source-over',
-  'pass through': 'source-over',
-  multiply: 'multiply',
-  screen: 'screen',
-  overlay: 'overlay',
-  darken: 'darken',
-  lighten: 'lighten',
-  'color dodge': 'color-dodge',
-  'color burn': 'color-burn',
-  'hard light': 'hard-light',
-  'soft light': 'soft-light',
-  difference: 'difference',
-  exclusion: 'exclusion',
-  hue: 'hue',
-  saturation: 'saturation',
-  color: 'color',
-  luminosity: 'luminosity',
-  'linear dodge': 'lighter'
-}
 
-interface Ctx {
-  W: number
-  H: number
-  warnings: Set<string>
+interface Ctx extends StyleCtx {
   adjustments: number
 }
 
@@ -332,7 +310,10 @@ function maskCanvas(l: Layer, cx: Ctx): OffscreenCanvas | null {
   return out
 }
 
-/** Render one layer (or group) to a full-size canvas, mask applied. null if nothing to draw. */
+/**
+ * Render one layer (or group) to a full-size canvas, masks applied: its own pixels (its "shape"), before
+ * fill opacity and layer style. null if nothing to draw.
+ */
 function renderLayer(l: Layer, cx: Ctx): OffscreenCanvas | null {
   let out: OffscreenCanvas | null = null
   if (l.children) {
@@ -341,9 +322,20 @@ function renderLayer(l: Layer, cx: Ctx): OffscreenCanvas | null {
     cx.adjustments++
     cx.warnings.add('Adjustment layers are not applied in layer mode')
     return null
+  } else if (l.vectorFill && (out = renderVectorLayer(l, cx))) {
+    // Solid Color / Gradient fill layer or vector shape: drawn from its description, since editors may store
+    // no pixels for it (the vector mask is already applied)
   } else if (l.canvas) {
     out = new OffscreenCanvas(cx.W, cx.H)
     ctx2d(out).drawImage(l.canvas as unknown as OffscreenCanvas, l.left ?? 0, l.top ?? 0)
+    // a pixel layer with a vector mask
+    const vm = l.vectorFill ? null : vectorMaskOf(l, cx)
+    if (vm) {
+      const c = ctx2d(out)
+      c.globalCompositeOperation = 'destination-in'
+      c.drawImage(vm, 0, 0)
+      c.globalCompositeOperation = 'source-over'
+    }
   } else if (l.placedLayer) {
     cx.warnings.add('Smart object without pixel data skipped')
   }
@@ -358,12 +350,16 @@ function renderLayer(l: Layer, cx: Ctx): OffscreenCanvas | null {
   return out
 }
 
+/** A layer as it shows: its pixels with fill opacity and layer style (shadows, overlays, strokes…). */
+const styled = (l: Layer, shape: OffscreenCanvas, cx: Ctx) => applyStyle(l, shape, cx)
+
 function drawOnto(target: C2D, src: OffscreenCanvas, l: Layer, cx: Ctx) {
   const mode = l.blendMode ?? 'normal'
   const op = BLEND[mode]
   if (!op) cx.warnings.add(`Blend mode "${mode}" approximated as normal`)
   target.globalCompositeOperation = op ?? 'source-over'
-  target.globalAlpha = (l.opacity ?? 1) * (l.fillOpacity ?? 1)
+  // fill opacity is already applied by styled()
+  target.globalAlpha = l.opacity ?? 1
   target.drawImage(src, 0, 0)
   target.globalAlpha = 1
   target.globalCompositeOperation = 'source-over'
@@ -381,21 +377,27 @@ function renderStack(children: Layer[], cx: Ctx): OffscreenCanvas {
     const clipped = children.slice(i + 1, j)
     i = j
     if (base.hidden || isGuide(base) || isUnprinted(base)) continue
-    const img = renderLayer(base, cx)
-    if (!img) continue
+    const shape = renderLayer(base, cx)
+    if (!shape) continue
+    let img = styled(base, shape, cx)
     if (clipped.length) {
+      // clipped layers show inside the base layer's pixels (even at fill opacity 0), each with its own blend mode
+      if (img === shape) {
+        img = new OffscreenCanvas(cx.W, cx.H)
+        ctx2d(img).drawImage(shape, 0, 0)
+      }
       const ic = ctx2d(img)
       for (const cl of clipped) {
         if (cl.hidden || isGuide(cl) || isUnprinted(cl)) continue
-        const ci = renderLayer(cl, cx)
-        if (!ci) continue
-        // clip to base alpha; the clipped layer's own blend mode is approximated
-        ic.globalCompositeOperation = 'source-atop'
-        ic.globalAlpha = cl.opacity ?? 1
-        ic.drawImage(ci, 0, 0)
-        ic.globalAlpha = 1
+        const cs = renderLayer(cl, cx)
+        if (!cs) continue
+        const part = styled(cl, cs, cx)
+        const pc = ctx2d(part)
+        pc.globalCompositeOperation = 'destination-in'
+        pc.drawImage(shape, 0, 0)
+        pc.globalCompositeOperation = 'source-over'
+        drawOnto(ic, part, cl, cx)
       }
-      ic.globalCompositeOperation = 'source-over'
     }
     drawOnto(oc, img, base, cx)
   }
@@ -439,7 +441,9 @@ async function readFace(r: ReadRequest): Promise<{ png: ArrayBuffer; masks: Mask
   const psd = readPsd(r.psd, { skipThumbnail: true, skipLinkedFilesData: true })
   const W = psd.width
   const H = psd.height
-  const cx: Ctx = { W, H, warnings: new Set(), adjustments: 0 }
+  const res = psd.imageResources?.resolutionInfo
+  const dpi = res ? (res.horizontalResolutionUnit === 'PPCM' ? res.horizontalResolution * 2.54 : res.horizontalResolution) : 300
+  const cx: Ctx = { W, H, dpi: dpi || 300, globalAngle: psd.imageResources?.globalAngle ?? 120, warnings: new Set(), adjustments: 0 }
   const layerCount = countLayers(psd.children)
   const adjustments = hasAdjust(psd.children)
   const comp = psd.canvas as unknown as OffscreenCanvas | undefined
@@ -506,6 +510,8 @@ async function readFace(r: ReadRequest): Promise<{ png: ArrayBuffer; masks: Mask
     usedSource: source,
     cutLayers: cutLayers.length,
     finishes,
+    styledLayers: countStyled(psd.children),
+    renderer: PSD_RENDERER,
     warnings: [...cx.warnings],
     readAt: Date.now(),
     fileMtime: r.fileMtime

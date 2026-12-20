@@ -690,19 +690,21 @@ app.on('window-all-closed', () => {
 })
 
 /**
- * Dev-only scripted run: BOOKLET_AUTOTEST=<steps.json>. Each step is { js?: string, input?: InputEvent[], wait?: ms, shot?: path }.
+ * Dev-only scripted run: BOOKLET_AUTOTEST=<steps.json>. Each step is { js?: string, input?: InputEvent[], inputJs?: string, wait?: ms, shot?: path }.
  * input events go through webContents.sendInputEvent (real pointer/keyboard events); a mouseMove with `steps` is interpolated.
  * Used to smoke-test the UI and take screenshots without manual clicking.
  */
 async function runAutotest(stepsFile: string) {
   type Ev = { type: string; x?: number; y?: number; button?: 'left' | 'middle' | 'right'; keyCode?: string; modifiers?: string[]; steps?: number; deltaY?: number }
-  const steps = JSON.parse(await fs.readFile(stepsFile, 'utf8')) as { js?: string; input?: Ev[]; wait?: number; shot?: string }[]
+  const steps = JSON.parse(await fs.readFile(stepsFile, 'utf8')) as { js?: string; inputJs?: string; input?: Ev[]; wait?: number; shot?: string }[]
   let last = { x: 0, y: 0 }
   await new Promise<void>((r) => win!.webContents.once('did-finish-load', () => r()))
   for (const st of steps) {
     try {
       if (st.js) console.log('[autotest js]', JSON.stringify(await win!.webContents.executeJavaScript(st.js, true)))
-      for (const ev of st.input ?? []) {
+      // inputJs: page script that returns the input events (for clicks on elements whose position is only known at run time)
+      const input = st.inputJs ? ((await win!.webContents.executeJavaScript(st.inputJs, true)) as Ev[]) : st.input
+      for (const ev of input ?? []) {
         const mods = (ev.modifiers ?? []) as Electron.InputEvent['modifiers']
         if (ev.type === 'mouseMove' && ev.steps) {
           const from = { ...last }

@@ -15,6 +15,9 @@ const zoomAt = (v: Cam, k: number, cx: number, cy: number): Cam => {
   return { z, x: cx - (cx - v.x) * f, y: cy - (cy - v.y) * f }
 }
 
+/** moodCamera.n last acted on (module level: survives the board unmounting when the view changes) */
+let handledCam = 0
+
 export function MoodBoard() {
   const project = useStore((s) => s.project)!
   const dir = useStore((s) => s.dir)!
@@ -58,10 +61,13 @@ export function MoodBoard() {
     [items]
   )
   useEffect(() => {
-    if (!camCmd.n) return
+    // a command sent while the board was hidden runs when it mounts; one already handled is not replayed
+    if (!camCmd.n || camCmd.n === handledCam) return
+    handledCam = camCmd.n
     if (camCmd.kind === 'fit') frame()
     else if (camCmd.kind === 'selection') frame(S().moodSel)
     else if (camCmd.id) frame([camCmd.id])
+    if (camCmd.edit && camCmd.id) setEditing(camCmd.id)
   }, [camCmd]) // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
     if (!localStorage.getItem('moodCam')) frame()

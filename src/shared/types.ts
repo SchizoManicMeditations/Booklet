@@ -337,6 +337,10 @@ export interface PsdInfo {
   cutLayers?: number
   /** Finish channels found (#foil, #spotuv, #emboss, #white, #diecut): each saved as <key>--<channel>.png. */
   finishes?: FinishChannel[]
+  /** Fill layers, shapes and layers with a layer style, drawn from their description. */
+  styledLayers?: number
+  /** Compositor version that made the preview (PSD_RENDERER); older previews are rebuilt on open. */
+  renderer?: number
   warnings: string[]
   readAt: number
   fileMtime: number

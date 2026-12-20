@@ -4,6 +4,7 @@ import { faceKey, pocketById, pocketLabel, unfoldedWidth } from '../model/geomet
 import { LIGHTS } from '../three/lights'
 import type { Light3D } from '../store/store'
 import * as C from '../store/commands'
+import * as Mb from '../store/moodboard'
 import { run as R } from '../store/registry'
 import { api, S } from '../store/store'
 import { V } from '../store/view'
@@ -14,6 +15,25 @@ import { askText, openCompare } from './VersionsPanel'
 // Context menus below reuse most of them.
 
 const leaf = (id: string) => S().project!.leaves.find((l) => l.id === id)!
+
+/** Wrap a menu action that only shows in the 2D layout: from 3D or the moodboard, switch to Split first so the change is visible. */
+const in2d = (fn: () => unknown) => () => {
+  if (S().view === '3d' || S().view === 'board') S().set('view', 'split')
+  void fn()
+}
+/** Same for actions that only show in the 3D preview. */
+const in3d = (fn: () => unknown) => () => {
+  if (S().view === '2d' || S().view === 'board') S().set('view', 'split')
+  void fn()
+}
+/** Frame / zoom: the moodboard has its own camera; otherwise the 2D one. */
+const frameCmd = (target: 'all' | 'selection' | 'real_size' | 'zoom_in' | 'zoom_out') => () => {
+  if (S().view === 'board' && (target === 'all' || target === 'selection')) {
+    S().set('moodCamera', { n: S().moodCamera.n + 1, kind: target === 'all' ? 'fit' : 'selection' })
+    return
+  }
+  in2d(() => R('frame', { target }))()
+}
 
 export function leafItems(id: string): MenuItem[] {
   const p = S().project!
@@ -39,7 +59,7 @@ export function leafItems(id: string): MenuItem[] {
         { label: 'Add panel, folds to back', action: () => C.addPanel(id, 'back') },
         { label: 'Remove last panel', disabled: !l.extraPanels.length, action: () => C.removePanel(id) },
         { sep: true },
-        { label: 'Unfold in 3D', checked: !!S().unfold[id], disabled: !l.extraPanels.length, action: () => C.toggleUnfold(id) }
+        { label: 'Unfold in 3D', checked: !!S().unfold[id], disabled: !l.extraPanels.length, action: in3d(() => C.toggleUnfold(id)) }
       ]
     },
     { label: 'Punched', checked: l.punched, action: () => C.editLeaf(id, (x) => void (x.punched = !x.punched)) },
@@ -80,7 +100,7 @@ export function leafItems(id: string): MenuItem[] {
     { label: 'Move Down', shortcut: 'Alt ↓', disabled: i === p.leaves.length - 1, action: () => C.moveLeafBy(id, 1) },
     { label: 'Rename…', shortcut: 'F2', action: () => S().set('renaming', id) },
     { sep: true },
-    { label: 'Show in 3D', action: () => C.flipTo(i) },
+    { label: 'Show in 3D', action: in3d(() => C.flipTo(i)) },
     { label: 'Delete Leaf', shortcut: 'Del', action: () => void C.deleteLeaf(id) }
   ]
 }
@@ -173,7 +193,7 @@ export function discItems(id: string): MenuItem[] {
       submenu: (['silver', 'gold', 'black'] as const).map((f) => ({ label: f[0].toUpperCase() + f.slice(1), checked: d.finish === f, action: () => void R('set_disc', { disc: id, finish: f }) }))
     },
     { label: 'White Base', checked: d.whiteBase, action: () => void R('set_disc', { disc: id, white_base: !d.whiteBase }) },
-    { label: 'Slide Out / In (3D)', action: () => C.togglePull(id) },
+    { label: 'Slide Out / In (3D)', action: in3d(() => C.togglePull(id)) },
     { sep: true },
     { label: 'Delete Disc', action: () => void R('delete_disc', { disc: id }) }
   ]
@@ -212,9 +232,9 @@ export function pocketItems(id: string): MenuItem[] {
 export function view3dItems(): MenuItem[] {
   const st = S()
   return [
-    { label: 'Lighting', submenu: (Object.keys(LIGHTS) as Light3D[]).map((k) => ({ label: LIGHTS[k].label, checked: st.light3d === k, action: () => void R('set_3d', { lighting: k }) })) },
-    { label: 'Exploded View', checked: st.explode, action: () => void R('set_3d', { exploded: !st.explode }) },
-    { label: 'X-ray', checked: st.xray, action: () => void R('set_3d', { xray: !st.xray }) }
+    { label: 'Lighting', submenu: (Object.keys(LIGHTS) as Light3D[]).map((k) => ({ label: LIGHTS[k].label, checked: st.light3d === k, action: in3d(() => R('set_3d', { lighting: k })) })) },
+    { label: 'Exploded View', checked: st.explode, action: in3d(() => R('set_3d', { exploded: !S().explode })) },
+    { label: 'X-ray', checked: st.xray, action: in3d(() => R('set_3d', { xray: !S().xray })) }
   ]
 }
 
@@ -259,16 +279,16 @@ export function addItems(after?: string | null): MenuItem[] {
         { label: 'Folds to back', action: () => void R('add_fold', { leaf: l?.id, fold: 'back' }) }
       ]
     },
-    { label: 'Note on Selected Face', shortcut: 'T', disabled: !l, action: () => l && C.addNote(l.id, side, unfoldedWidth(l) / 2, l.heightMm / 2) },
+    { label: 'Note on Selected Face', shortcut: 'T', disabled: !l, action: in2d(() => l && C.addNote(l.id, side, unfoldedWidth(l) / 2, l.heightMm / 2)) },
     {
       label: 'Guide on Selected Face',
       disabled: !l,
       submenu: l
         ? [
-            { label: 'Vertical at centre', action: () => void R('add_guide', { leaf: l.id, side, axis: 'v', mm: unfoldedWidth(l) / 2 }) },
-            { label: 'Horizontal at centre', action: () => void R('add_guide', { leaf: l.id, side, axis: 'h', mm: l.heightMm / 2 }) },
+            { label: 'Vertical at centre', action: in2d(() => R('add_guide', { leaf: l.id, side, axis: 'v', mm: unfoldedWidth(l) / 2 })) },
+            { label: 'Horizontal at centre', action: in2d(() => R('add_guide', { leaf: l.id, side, axis: 'h', mm: l.heightMm / 2 })) },
             ...l.extraPanels.length
-              ? [{ label: 'Vertical at each panel centre', action: () => {
+              ? [{ label: 'Vertical at each panel centre', action: in2d(() => {
                   const ws = [l.widthMm, ...l.extraPanels.map((x) => x.widthMm)]
                   const W = unfoldedWidth(l)
                   let x = 0
@@ -277,8 +297,8 @@ export function addItems(after?: string | null): MenuItem[] {
                     x += w
                     return { tool: 'add_guide', args: { leaf: l.id, side, axis: 'v', mm: side === 'front' ? c : W - c } }
                   })
-                  void R('batch', { steps })
-                } }]
+                  return R('batch', { steps })
+                }) }]
               : []
           ]
         : []
@@ -304,7 +324,16 @@ export function addItems(after?: string | null): MenuItem[] {
             if (paths.length) S().set('view', 'board')
           }
         },
-        { label: 'Note', action: () => { S().set('view', 'board'); void R('add_mood_note', { text: '' }) } },
+        {
+          label: 'Note',
+          action: () => {
+            // add_mood_note needs text (agents always give some); from the menu the note starts empty and opens for typing
+            S().set('view', 'board')
+            const id = Mb.addNoteItem('')
+            S().set('moodSel', [id])
+            S().set('moodCamera', { n: S().moodCamera.n + 1, kind: 'item', id, edit: true })
+          }
+        },
         { label: 'From Browser Inbox', action: () => { S().set('view', 'board'); void R('import_mood_inbox') } }
       ]
     },
@@ -334,20 +363,20 @@ export function guideItems(id: string, side: FaceSide, guideId: string): MenuIte
 export function layoutItems(): MenuItem[] {
   const s = S()
   return [
-    { label: 'Spreads (reading order)', checked: s.layout2d === 'spreads', action: () => C.setLayout2d('spreads') },
-    { label: 'Leaves (front | back)', checked: s.layout2d === 'leaves', action: () => C.setLayout2d('leaves') },
-    { label: 'Free (drag anywhere)', checked: s.layout2d === 'free', action: () => C.setLayout2d('free') },
+    { label: 'Spreads (reading order)', checked: s.layout2d === 'spreads', action: in2d(() => C.setLayout2d('spreads')) },
+    { label: 'Leaves (front | back)', checked: s.layout2d === 'leaves', action: in2d(() => C.setLayout2d('leaves')) },
+    { label: 'Free (drag anywhere)', checked: s.layout2d === 'free', action: in2d(() => C.setLayout2d('free')) },
     { sep: true },
-    { label: 'Grid (fit the view)', checked: s.arrange2d === 'grid', disabled: s.layout2d === 'free', action: () => C.setArrange('grid') },
-    { label: 'One Row', checked: s.arrange2d === 'row', disabled: s.layout2d === 'free', action: () => C.setArrange('row') },
-    { label: 'One Column', checked: s.arrange2d === 'column', disabled: s.layout2d === 'free', action: () => C.setArrange('column') },
+    { label: 'Grid (fit the view)', checked: s.arrange2d === 'grid', disabled: s.layout2d === 'free', action: in2d(() => C.setArrange('grid')) },
+    { label: 'One Row', checked: s.arrange2d === 'row', disabled: s.layout2d === 'free', action: in2d(() => C.setArrange('row')) },
+    { label: 'One Column', checked: s.arrange2d === 'column', disabled: s.layout2d === 'free', action: in2d(() => C.setArrange('column')) },
     { sep: true },
     {
       label: 'Tidy Free Layout',
       submenu: (['spreads', 'leaves'] as const).flatMap((from) =>
         (['row', 'grid', 'column'] as const).map((a) => ({
           label: `${from === 'spreads' ? 'Spreads' : 'Leaves'} in ${a === 'row' ? 'a row' : a === 'column' ? 'a column' : 'a grid'}`,
-          action: () => C.arrangeFree(from, a)
+          action: in2d(() => C.arrangeFree(from, a))
         }))
       )
     }
@@ -359,7 +388,7 @@ export function viewItems(): MenuItem[] {
   const v = V()
   const st = S()
   const o = v.overlays
-  const t = (k: keyof typeof o, label: string, shortcut?: string): MenuItem => ({ label, shortcut, checked: o[k], action: () => void R('set_overlays', { [k]: !V().overlays[k] }) })
+  const t = (k: keyof typeof o, label: string, shortcut?: string): MenuItem => ({ label, shortcut, checked: o[k], action: in2d(() => R('set_overlays', { [k]: !V().overlays[k] })) })
   const p = st.project
   const sel = p?.leaves.find((l) => l.id === st.selection.leafId)
   return [
@@ -380,8 +409,8 @@ export function viewItems(): MenuItem[] {
     t('rulers', 'Rulers', 'Ctrl R'),
     t('guides', 'Guides', 'Ctrl ;'),
     t('grid', 'Grid', "Ctrl '"),
-    { label: 'Snap', shortcut: 'Ctrl ⇧ ;', checked: v.snap, action: () => void R('set_view_options', { snap: !V().snap }) },
-    { label: 'Lock Guides', checked: v.lockGuides, action: () => void R('set_view_options', { lock_guides: !V().lockGuides }) },
+    { label: 'Snap', shortcut: 'Ctrl ⇧ ;', checked: v.snap, action: in2d(() => R('set_view_options', { snap: !V().snap })) },
+    { label: 'Lock Guides', checked: v.lockGuides, action: in2d(() => R('set_view_options', { lock_guides: !V().lockGuides })) },
     {
       label: 'Page Marks',
       submenu: [
@@ -400,9 +429,9 @@ export function viewItems(): MenuItem[] {
     {
       label: 'Preset',
       submenu: [
-        { label: 'Proof (artwork only)', action: () => void R('set_overlays', { preset: 'proof' }) },
-        { label: 'Production marks', action: () => void R('set_overlays', { preset: 'production' }) },
-        { label: 'Everything', action: () => void R('set_overlays', { preset: 'all' }) }
+        { label: 'Proof (artwork only)', action: in2d(() => R('set_overlays', { preset: 'proof' })) },
+        { label: 'Production marks', action: in2d(() => R('set_overlays', { preset: 'production' })) },
+        { label: 'Everything', action: in2d(() => R('set_overlays', { preset: 'all' })) }
       ]
     },
     { sep: true },
@@ -415,31 +444,31 @@ export function viewItems(): MenuItem[] {
           ['measure', 'Measure', 'M'],
           ['note', 'Note', 'T']
         ] as const
-      ).map(([id, label, shortcut]) => ({ label, shortcut, checked: v.tool === id, action: () => void R('set_tool', { tool: id }) }))
+      ).map(([id, label, shortcut]) => ({ label, shortcut, checked: v.tool === id, action: in2d(() => R('set_tool', { tool: id })) }))
     },
     {
       label: 'Units',
-      submenu: (['mm', 'cm', 'in', 'px'] as const).map((u) => ({ label: u, checked: v.units === u, action: () => void R('set_view_options', { units: u }) }))
+      submenu: (['mm', 'cm', 'in', 'px'] as const).map((u) => ({ label: u, checked: v.units === u, action: in2d(() => R('set_view_options', { units: u })) }))
     },
     { sep: true },
-    { label: 'Frame All', shortcut: 'F', action: () => void R('frame', { target: 'all' }) },
-    { label: 'Frame Selection', shortcut: 'Shift F', disabled: !sel, action: () => void R('frame', { target: 'selection' }) },
-    { label: 'Real Size', shortcut: 'Ctrl 1', action: () => void R('frame', { target: 'real_size' }) },
-    { label: 'Zoom In', shortcut: 'Ctrl +', action: () => void R('frame', { target: 'zoom_in' }) },
-    { label: 'Zoom Out', shortcut: 'Ctrl −', action: () => void R('frame', { target: 'zoom_out' }) },
+    { label: 'Frame All', shortcut: 'F', action: frameCmd('all') },
+    { label: 'Frame Selection', shortcut: 'Shift F', disabled: st.view === 'board' ? !st.moodSel.length : !sel, action: frameCmd('selection') },
+    { label: 'Real Size', shortcut: 'Ctrl 1', action: frameCmd('real_size') },
+    { label: 'Zoom In', shortcut: 'Ctrl +', action: frameCmd('zoom_in') },
+    { label: 'Zoom Out', shortcut: 'Ctrl −', action: frameCmd('zoom_out') },
     { sep: true },
     {
       label: '3D Booklet',
       disabled: !p,
       submenu: p
         ? [
-            { label: 'Previous Page', shortcut: '←', disabled: st.flip <= 0, action: () => void R('flip_to', { page: S().flip - 1 }) },
-            { label: 'Next Page', shortcut: '→', disabled: st.flip >= p.leaves.length, action: () => void R('flip_to', { page: S().flip + 1 }) },
-            { label: 'Close (Front Cover)', action: () => void R('flip_to', { page: 0 }) },
-            { label: 'Show Back Cover', action: () => void R('flip_to', { page: p.leaves.length }) },
-            { label: 'Open at Selected Leaf', disabled: !sel, action: () => void R('flip_to', { leaf: sel?.id }) },
+            { label: 'Previous Page', shortcut: '←', disabled: st.flip <= 0, action: in3d(() => R('flip_to', { page: S().flip - 1 })) },
+            { label: 'Next Page', shortcut: '→', disabled: st.flip >= p.leaves.length, action: in3d(() => R('flip_to', { page: S().flip + 1 })) },
+            { label: 'Close (Front Cover)', action: in3d(() => R('flip_to', { page: 0 })) },
+            { label: 'Show Back Cover', action: in3d(() => R('flip_to', { page: p.leaves.length })) },
+            { label: 'Open at Selected Leaf', disabled: !sel, action: in3d(() => R('flip_to', { leaf: sel?.id })) },
             { sep: true },
-            { label: 'Unfold Selected', checked: !!(sel && st.unfold[sel.id]), disabled: !sel?.extraPanels.length, action: () => void R('unfold', { leaf: sel?.id }) },
+            { label: 'Unfold Selected', checked: !!(sel && st.unfold[sel.id]), disabled: !sel?.extraPanels.length, action: in3d(() => R('unfold', { leaf: sel?.id })) },
             { sep: true },
             ...view3dItems()
           ]
@@ -477,8 +506,16 @@ export function fileItems(): MenuItem[] {
       ]
     },
     { sep: true },
-    { label: 'Save Now', shortcut: 'Ctrl S', disabled: !s.project, action: () => void R('save') },
-    { label: 'Reload All Previews', disabled: !s.project, action: () => void R('reload_previews') },
+    { label: 'Save Now', shortcut: 'Ctrl S', disabled: !s.project, action: () => void R('save').then((r) => r && S().toast('Saved')) },
+    {
+      label: 'Reload All Previews',
+      disabled: !s.project,
+      action: () =>
+        void R('reload_previews').then((r) => {
+          const n = (r as { reloaded?: number } | undefined)?.reloaded
+          if (n !== undefined) S().toast(n ? `Reloaded ${n} preview${n === 1 ? '' : 's'}` : 'No PSDs to reload yet')
+        })
+    },
     { label: 'Reveal Project Folder', disabled: !s.project, action: () => void R('reveal_project_folder') },
     {
       label: 'Ring Binding',
@@ -546,7 +583,7 @@ export function editItems(): MenuItem[] {
       disabled: !l,
       submenu: C.STATUSES.map((st) => ({ label: `${st.glyph}  ${st.label}`, checked: l?.faces[side].status === st.id, action: () => void R('set_status', { leaf: l?.id, side, status: st.id }) }))
     },
-    { label: 'Clear Guides on Face', disabled: !l?.faces[side].guides?.length, action: () => void R('clear_guides', { leaf: l?.id, side }) },
+    { label: 'Clear Guides on Face', disabled: !l?.faces[side].guides?.length, action: in2d(() => R('clear_guides', { leaf: l?.id, side })) },
     { label: 'Clear All Guides', action: () => void R('clear_guides', { all: true }) },
     { label: 'Resolve All Notes on Face', disabled: !l?.faces[side].notes.some((n) => !n.resolved), action: () => {
         const steps = l!.faces[side].notes.filter((n) => !n.resolved).map((n) => ({ tool: 'update_note', args: { note: n.id, resolved: true } }))
@@ -557,11 +594,17 @@ export function editItems(): MenuItem[] {
 
 /** Leaf / Face menus for the current selection (top bar). */
 export function selectionLeafItems(): MenuItem[] {
-  const id = S().selection.leafId
-  return id && S().project?.leaves.some((l) => l.id === id) ? leafItems(id) : [{ label: 'Select a leaf first', disabled: true }]
+  const { leafId, discId } = S().selection
+  const p = S().project
+  // a selected disc: the leaf that holds it
+  const id = leafId ?? (discId ? p?.discs?.find((d) => d.id === discId)?.holder.leafId : null)
+  return id && p?.leaves.some((l) => l.id === id) ? leafItems(id) : [{ label: 'Select a leaf first', disabled: true }]
 }
 export function selectionFaceItems(): MenuItem[] {
-  const { leafId, side } = S().selection
+  const { leafId, side, discId, pocketId } = S().selection
+  // a disc's label and a pocket's art are faces too
+  if (discId) return discItems(discId)
+  if (pocketId && pocketById(S().project!, pocketId)) return pocketItems(pocketId)
   if (!leafId || !S().project?.leaves.some((l) => l.id === leafId)) return [{ label: 'Select a face first', disabled: true }]
   return faceItems(leafId, side ?? 'front').filter((it, i, all) => !(!it.sep && it.label.startsWith('Leaf:')) && !(it.sep && i === all.length - 2))
 }

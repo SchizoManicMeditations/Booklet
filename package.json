@@ -1,6 +1,6 @@
 {
   "name": "booklet-builder",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Physical booklet / CD-package layout builder with PSD round-trip and 3D preview",
   "main": "out/main/index.js",

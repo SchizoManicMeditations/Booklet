@@ -1,5 +1,5 @@
 // User-level actions shared by menus, shortcuts and buttons.
-import { DISC_PRINT, newDisc, newFace, newLeaf, newPocket, SIZE_PRESETS, uid } from '@shared/defaults'
+import { DISC_PRINT, newDisc, newFace, newLeaf, newPocket, PSD_RENDERER, SIZE_PRESETS, uid } from '@shared/defaults'
 import type { Cutout, Disc, Face, FaceSide, FaceStatus, FoldDir, Guide, Leaf, Material, Pocket, PocketItem, Project, Pt, ShapeCut, Tab } from '@shared/types'
 import {
   defaultPsdPath,
@@ -778,7 +778,8 @@ export async function syncPreviews(previews: Record<string, { mtime: number; inf
   const stats = await api.fs.stat(dir, faces.map((f) => f.face.psd!))
   faces.forEach(({ id, side }, i) => {
     const pv = previews[faceKey(id, side)]
-    if (stats[i].exists && (!pv || stats[i].mtime > pv.mtime)) void refreshFace(id, side)
+    // also rebuild previews an older compositor made (e.g. before layer styles were drawn)
+    if (stats[i].exists && (!pv || stats[i].mtime > pv.mtime || (pv.info?.renderer ?? 1) < PSD_RENDERER)) void refreshFace(id, side)
   })
 }
 

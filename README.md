@@ -51,6 +51,11 @@ folder. Set the commands in **Preferences → VectorCraft & DesignCraft** if the
   DesignCraft** makes `faces/<booklet>-layout.designcraft`. It has a page per face, in order (leaves front, back; then
   pockets; then disc labels), each at its own size. The face guides sit on a locked, non-printing `_Booklet guides` layer,
   and folds are ruler guides. Faces without art are linked to their page. Save in DesignCraft and every linked face updates.
+- Faces that already have a PSD (or an `.ai` / `.pdf` / `.svg`) get it **placed, linked, on their page**, on a locked
+  `Face art (linked from Booklet)` layer under your own, so the document shows the whole booklet and Photocraft saves
+  show up there. Those faces keep using their own file in the app (paper, `#cut` and finishes stay exact). DesignCraft
+  can't hide layers inside a placed PSD, so its `_PAPER` fill shows there. For a layout document made before this,
+  use **File → DesignCraft / InDesign → Place Face PSDs in Layout Document…** (save and close it in DesignCraft first).
 - **Open Layout Document as Booklet…** links an existing `.designcraft`, `.idml` or InDesign `.indd` document's pages
   to the faces, in the same order. It reports pages of a different size. `.indd` is converted to a `.designcraft` copy,
   because DesignCraft can't save `.indd`.

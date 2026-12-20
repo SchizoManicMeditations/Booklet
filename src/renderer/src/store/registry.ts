@@ -1349,6 +1349,15 @@ const CMDS: Command[] = [
     }
   },
   {
+    name: 'place_art_in_layout',
+    title: 'Place face art in layout document',
+    group: 'File',
+    description:
+      "Put the art of faces that use their own file (PSD, .ai, .pdf, .svg) onto their pages of the booklet's DesignCraft document, linked (edits in Photocraft show there too), on a locked layer under the others. Those faces keep using their own file. Art already on its page is skipped. Saves the document: it should not have unsaved changes open in DesignCraft.",
+    params: { path: str('Project-relative layout document. Default: the one the booklet uses.') },
+    run: async (a) => (await C.placeArtInLayout(asStr(a, 'path'))) ?? { cancelled: true }
+  },
+  {
     name: 'link_layout',
     title: 'Open layout document as booklet',
     group: 'File',

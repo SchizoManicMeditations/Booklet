@@ -461,6 +461,8 @@ export interface CraftRender {
   pages: CraftPage[]
   /** layout: the bleed included around the page in the PNG, mm (top, right, bottom, left). */
   bleedMm?: [number, number, number, number]
+  /** layout: absolute paths of the graphics placed on this page. */
+  links?: string[]
   warnings: string[]
 }
 

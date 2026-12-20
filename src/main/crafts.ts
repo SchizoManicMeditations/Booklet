@@ -199,7 +199,7 @@ async function renderVector(dir: string, abs: string, key: string, page: number)
 }
 
 interface LayoutRender {
-  pages: (CraftPage & { file: string; bleedMm: [number, number, number, number] })[]
+  pages: (CraftPage & { file: string; bleedMm: [number, number, number, number]; links: string[] })[]
   warnings: string[]
 }
 
@@ -234,10 +234,14 @@ async function renderLayoutDoc(dir: string, abs: string, folder: string): Promis
         wMm: mmOf(x1 - x0),
         hMm: mmOf(y1 - y0),
         file: files.get(pg.index + 1) ?? '',
+        links: [],
         bleedMm: [mmOf(bl[0]), mmOf(r), mmOf(bl[1]), mmOf(l)]
       })
     }
   pages.sort((a, b) => a.index - b.index)
+  // linked graphics per page, so a face showing a page updates when a PSD placed on it changes
+  for (const a of await linkUses(dir, abs).catch(() => []))
+    for (const u of a.uses) pages.find((p) => p.index === u.pageIndex)?.links.push(a.path)
   const warnings = [...((opened?.warnings ?? []) as unknown[]), ...((exp?.warnings ?? []) as unknown[])].map(String)
   return { pages, warnings }
 }
@@ -264,6 +268,7 @@ async function renderLayout(dir: string, abs: string, key: string, page: number)
     page: idx,
     pages: doc.pages.map(({ index, name, wMm, hMm }) => ({ index, name, wMm, hMm })),
     bleedMm: pg.bleedMm,
+    links: pg.links ?? [],
     warnings
   }
 }
@@ -274,11 +279,30 @@ const bufOf = (b: Buffer) => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteL
 export async function renderCraft(dir: string, abs: string, rel: string, kind: 'vector' | 'layout', page = 0): Promise<CraftRender> {
   const st = await fs.stat(abs)
   const hash = hashOf(rel)
-  const key = `${hash}-${Math.round(st.mtimeMs)}-${st.size}`
+  let key = `${hash}-${Math.round(st.mtimeMs)}-${st.size}`
   await fs.mkdir(cacheDir(dir), { recursive: true })
+  // a layout document is also out of date when a file placed in it changed (the links of its last render)
+  const linksFile = path.join(cacheDir(dir), `links-${hash}.json`)
+  if (kind === 'layout') {
+    const links: string[] = existsSync(linksFile) ? JSON.parse(await fs.readFile(linksFile, 'utf8')) : []
+    const times = await Promise.all(links.map((l) => fs.stat(l).then((x) => Math.round(x.mtimeMs), () => 0)))
+    if (times.length) key += `-${createHash('sha1').update(times.join(',')).digest('hex').slice(0, 8)}`
+  }
   const r = kind === 'vector' ? await renderVector(dir, abs, key, page) : await renderLayout(dir, abs, key, page)
+  if (kind === 'layout') {
+    const all = [...new Set((await readLinks(path.join(cacheDir(dir), key, 'pages.json'))).sort())]
+    await fs.writeFile(linksFile, JSON.stringify(all))
+  }
   void prune(dir, hash, key)
   return r
+}
+
+async function readLinks(meta: string): Promise<string[]> {
+  try {
+    return (JSON.parse(await fs.readFile(meta, 'utf8')) as LayoutRender).pages.flatMap((p) => p.links ?? [])
+  } catch {
+    return []
+  }
 }
 
 /** Artboards / pages of a face file, without rendering them (a layout document is rendered once anyway). */
@@ -341,6 +365,86 @@ export async function createLayout(dir: string, absOut: string, pages: LayoutPag
     await run('designcraft', ['run', ...steps.flatMap((s) => ['--cmd', s])], [dir])
   } finally {
     await fs.rm(tmp, { recursive: true, force: true })
+  }
+}
+
+export interface PlaceArtItem {
+  /** 0-based page of the document. */
+  page: number
+  /** Absolute path of the face's art (PSD, or a vector file DesignCraft places: .ai, .pdf, .svg, .eps). */
+  abs: string
+  /** The art covers the face's trim + this bleed. */
+  bleedMm: number
+}
+
+export const ART_LAYER = 'Face art (linked from Booklet)'
+
+/**
+ * Place each face's art, linked, on its page of a layout document (bleed box), on a locked layer under the others,
+ * so the document shows the whole booklet. Art already placed on its page is skipped. Saves the document.
+ */
+export async function placeArt(dir: string, absDoc: string, items: PlaceArtItem[]): Promise<{ placed: number; skipped: number; warnings: string[] }> {
+  const pt = (mm: number) => (mm * 72) / 25.4
+  const open = `file.open=${JSON.stringify({ path: absDoc })}`
+  const read = await run('designcraft', ['run', '--cmd', open, '--cmd', 'document.inspect={}'], [dir])
+  const doc = read.filter((r) => !('wrote' in r))[1] as Record<string, any>
+  const pages = new Map<number, { spread: number; x: number; y: number }>()
+  for (const sp of (doc?.spreads ?? []) as { index: number; pages: { index: number; bounds: number[] }[] }[])
+    for (const pg of sp.pages) pages.set(pg.index, { spread: sp.index, x: pg.bounds[0], y: pg.bounds[1] })
+  // what is already placed where: page items of image kind whose link path matches
+  const placedOn = new Set<string>()
+  const assets = await linkUses(dir, absDoc)
+  for (const a of assets) for (const u of a.uses) placedOn.add(`${u.pageIndex}|${a.path}`)
+  const layers = (doc?.layers ?? []) as { id: number; name: string; locked: boolean }[]
+  const artLayer = layers.find((l) => l.name === ART_LAYER)
+  const out: string[] = [open]
+  const layerRef = artLayer ? artLayer.id : `$${out.length}.id`
+  if (!artLayer) out.push(`layer.new=${JSON.stringify({ name: ART_LAYER })}`)
+  else out.push(`layer.set=${JSON.stringify({ id: artLayer.id, locked: false })}`)
+  out.push(`layer.activate=${JSON.stringify({ id: layerRef })}`)
+  let placed = 0
+  let skipped = 0
+  const warnings: string[] = []
+  for (const it of items) {
+    const pg = pages.get(it.page)
+    if (!pg) {
+      warnings.push(`${path.basename(it.abs)}: the document has no page ${it.page + 1}`)
+      skipped++
+      continue
+    }
+    if (placedOn.has(`${it.page}|${it.abs}`) || !existsSync(it.abs)) {
+      skipped++
+      continue
+    }
+    // the art's width is the face's unfolded width + bleed: read from the page bounds
+    const pgInfo = (doc.spreads as any[]).flatMap((s) => s.pages).find((p: any) => p.index === it.page)
+    const wPt = pgInfo.bounds[2] - pgInfo.bounds[0]
+    const b = pt(it.bleedMm)
+    out.push(`file.place=${JSON.stringify({ path: it.abs, spread: pg.spread, x: pg.x - b, y: pg.y - b, width: wPt + 2 * b })}`)
+    placed++
+  }
+  if (!placed) return { placed, skipped, warnings }
+  out.push(`layer.set=${JSON.stringify({ id: layerRef, locked: true })}`)
+  out.push(`layer.move=${JSON.stringify({ id: layerRef, to: artLayer ? layers.length - 1 : layers.length })}`)
+  const artwork = layers.find((l) => l.name === 'Artwork') ?? layers.find((l) => !l.name.startsWith('_') && l.name !== ART_LAYER)
+  if (artwork) out.push(`layer.activate=${JSON.stringify({ id: artwork.id })}`)
+  out.push('file.save={}')
+  await run('designcraft', ['run', ...out.flatMap((s) => ['--cmd', s])], [dir, ...items.map((i) => path.dirname(i.abs))])
+  return { placed, skipped, warnings }
+}
+
+/** The document's linked graphics and the pages they are on (links.list prints a JSON array). */
+async function linkUses(dir: string, absDoc: string): Promise<{ path: string; uses: { pageIndex: number }[] }[]> {
+  const t = await tool('designcraft')
+  if (!t) return []
+  const args = ['run', '--cmd', `file.open=${JSON.stringify({ path: absDoc })}`, '--cmd', 'links.list={}']
+  const argv = t.flatpak ? ['run', `--filesystem=${dir}`, ...t.cli.slice(2), ...args] : [...t.cli.slice(1), ...args]
+  const { stdout } = await exec(t.cli[0], argv)
+  const line = stdout.split('\n').find((l) => l.startsWith('['))
+  try {
+    return line ? JSON.parse(line) : []
+  } catch {
+    return []
   }
 }
 

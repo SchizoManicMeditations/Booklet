@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { watch, type FSWatcher } from 'chokidar'
 import { faceFileKind, newProject } from '@shared/defaults'
 import type { AppSettings, CraftRender, FileStat, McpStatus, MoodInboxEntry, Project, ProjectOpenResult, PsdInfo, ToolResult, ToolSpec } from '@shared/types'
-import { convertLayout, craftStatus, createLayout, createVector, openInApp, renderCraft, setCraftCommands, type LayoutPageSpec } from './crafts'
+import { convertLayout, craftStatus, createLayout, createVector, openInApp, placeArt, renderCraft, setCraftCommands, type LayoutPageSpec } from './crafts'
 import { McpServer } from './mcp'
 import { checkForUpdates } from './updater'
 import { VersionStore } from './versions'
@@ -264,6 +264,9 @@ function registerIpc() {
     if (kind !== 'vector' && kind !== 'layout') throw new Error(`${rel} is not a vector file or layout document`)
     return renderCraft(dir, inside(dir, rel), rel, kind, page)
   })
+  ipcMain.handle('craft:place-art', async (_e, dir: string, rel: string, items: { page: number; rel: string; bleedMm: number }[]) =>
+    placeArt(dir, inside(dir, rel), items.map((i) => ({ page: i.page, abs: inside(dir, i.rel), bleedMm: i.bleedMm })))
+  )
   ipcMain.handle('craft:create-vector', async (_e, dir: string, rel: string, svg: string) => createVector(dir, inside(dir, rel), svg))
   ipcMain.handle('craft:create-layout', async (_e, dir: string, rel: string, pages: LayoutPageSpec[], bleedMm: number, safeMm: number, title: string) =>
     createLayout(dir, inside(dir, rel), pages, bleedMm, safeMm, title)

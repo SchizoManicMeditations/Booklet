@@ -554,6 +554,7 @@ export function fileItems(): MenuItem[] {
             return [
               { label: doc ? 'Open Booklet Layout in DesignCraft' : 'Lay Out Booklet in DesignCraft', action: () => void C.openLayoutInDesignCraft() },
               { label: 'Open Layout Document as Booklet (DesignCraft, IDML, InDesign)…', action: () => void R('link_layout', {}) },
+              { label: 'Place Face PSDs in Layout Document…', disabled: !doc, action: () => void C.placeArtInLayout(undefined, true).catch((e) => S().toast(String(e.message ?? e), 'error')) },
               { sep: true } as MenuItem,
               { label: 'New Layout Document, Every Face…', action: () => void R('create_layout', { all: true, open: true }) }
             ] as MenuItem[]

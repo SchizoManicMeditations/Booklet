@@ -34,6 +34,8 @@ export interface BookletApi {
       safeMm: number,
       title: string
     ): Promise<void>
+    /** Place face art (project-relative) linked on pages of a layout document, then save it. */
+    placeArt(dir: string, rel: string, items: { page: number; rel: string; bleedMm: number }[]): Promise<{ placed: number; skipped: number; warnings: string[] }>
     /** Bring a face file into faces/ (dialog when src is empty; InDesign files become .designcraft). null = cancelled. */
     importFile(dir: string, src?: string, kind?: 'any' | 'layout'): Promise<{ rel: string; warnings: string[] } | null>
   }

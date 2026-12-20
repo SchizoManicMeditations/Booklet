@@ -24,6 +24,7 @@ const api: BookletApi = {
     render: (dir, rel, page) => inv('craft:render', dir, rel, page),
     createVector: (dir, rel, svg) => inv('craft:create-vector', dir, rel, svg),
     createLayout: (dir, rel, pages, bleedMm, safeMm, title) => inv('craft:create-layout', dir, rel, pages, bleedMm, safeMm, title),
+    placeArt: (dir, rel, items) => inv('craft:place-art', dir, rel, items),
     importFile: (dir, src, kind) => inv('craft:import', dir, src, kind ?? 'any')
   },
   editor: {

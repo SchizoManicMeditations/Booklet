@@ -8,6 +8,7 @@ import { watch, type FSWatcher } from 'chokidar'
 import { newProject } from '@shared/defaults'
 import type { AppSettings, FileStat, McpStatus, MoodInboxEntry, Project, ProjectOpenResult, PsdInfo, ToolResult, ToolSpec } from '@shared/types'
 import { McpServer } from './mcp'
+import { checkForUpdates } from './updater'
 import { VersionStore } from './versions'
 
 const PROJECT_FILE = 'booklet.json'
@@ -242,6 +243,7 @@ function registerIpc() {
     else void shell.openPath(path.dirname(abs))
   })
 
+  ipcMain.handle('update:check', async () => checkForUpdates(win, false))
   ipcMain.handle('settings:get', async () => settings)
   ipcMain.handle('settings:set', async (_e, patch: Partial<AppSettings>) => {
     settings = { ...settings, ...patch }
@@ -664,6 +666,7 @@ app.whenReady().then(async () => {
   createWindow()
   void startInbox()
   if (process.env.BOOKLET_AUTOTEST) void runAutotest(process.env.BOOKLET_AUTOTEST)
+  else if (app.isPackaged) setTimeout(() => void checkForUpdates(win, true), 8000)
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })

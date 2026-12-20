@@ -513,6 +513,7 @@ export function fileItems(): MenuItem[] {
     { label: 'Preferences…', shortcut: 'Ctrl ,', action: () => s.set('modal', 'prefs') },
     { label: 'Commands & MCP Tools…', action: () => s.set('modal', 'tools') },
     { label: 'Keyboard Shortcuts', shortcut: '?', action: () => s.set('modal', 'keys') },
+    { label: 'Check for Updates…', action: () => void api.checkForUpdates() },
     { sep: true },
     { label: 'Close Booklet', disabled: !s.project, action: () => void R('close_booklet') }
   ]

@@ -44,6 +44,7 @@ const api: BookletApi = {
     importPack: (dir, file) => inv('versions:import', dir, file),
     openPack: (file, parentDir) => inv('versions:open-pack', file, parentDir)
   },
+  checkForUpdates: () => inv('update:check'),
   dialog: {
     confirm: (message, detail, ok) => inv('dialog:confirm', message, detail, ok),
     readSvg: (src, dir) => inv('svg:read', src, dir)

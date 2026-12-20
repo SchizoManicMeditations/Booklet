@@ -51,6 +51,8 @@ export interface BookletApi {
     /** Make a new booklet folder from a full pack and open it. */
     openPack(file?: string, parentDir?: string): Promise<ProjectOpenResult | null>
   }
+  /** Look for a newer GitHub release; main shows the dialogs and installs it. */
+  checkForUpdates(): Promise<void>
   dialog: {
     confirm(message: string, detail?: string, ok?: string): Promise<boolean>
     /** Read an SVG: no src = file dialog; src absolute, or relative to dir. null when cancelled. */

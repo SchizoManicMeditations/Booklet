@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "Pinterest → Booklet moodboard",
+  "version": "1.0.0",
+  "description": "Send any Pinterest image, at full resolution, to the moodboard of the booklet open in Booklet Builder.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "pinterest-to-booklet@local",
+      "strict_min_version": "128.0"
+    }
+  },
+  "permissions": ["contextMenus", "nativeMessaging", "notifications"],
+  "host_permissions": ["*://*.pinterest.com/*", "*://*.pinimg.com/*"],
+  "background": {
+    "scripts": ["pinimg.js", "background.js"]
+  },
+  "content_scripts": [
+    {
+      "matches": ["*://*.pinterest.com/*", "*://*.pinterest.co.uk/*", "*://*.pinterest.ca/*", "*://*.pinterest.de/*", "*://*.pinterest.fr/*", "*://*.pinterest.com.au/*"],
+      "js": ["pinimg.js", "content.js"],
+      "css": ["content.css"]
+    }
+  ],
+  "icons": {
+    "48": "icons/icon.svg",
+    "96": "icons/icon.svg"
+  }
+}

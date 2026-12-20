@@ -1,0 +1,18 @@
+.ptb-send {
+  position: absolute;
+  z-index: 2147483647;
+  transform: translateX(-100%);
+  padding: 6px 12px;
+  border: 1px solid rgba(0, 0, 0, 0.25);
+  border-radius: 4px;
+  background: rgba(196, 196, 196, 0.94);
+  color: #1c1c1c;
+  font: 600 13px/1.2 system-ui, sans-serif;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+.ptb-send:hover { background: rgba(224, 224, 224, 0.98); }
+.ptb-send[hidden] { display: none; }
+.ptb-send:disabled { opacity: 0.75; cursor: progress; }
+.ptb-send.ptb-ok { background: #8fb89b; }
+.ptb-send.ptb-err { background: #d08b85; }

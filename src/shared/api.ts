@@ -1,0 +1,87 @@
+import type { AppSettings, BranchInfo, CommitInfo, FileStat, McpStatus, MoodInboxEntry, PackSummary, Project, ProjectOpenResult, PsdInfo, ToolResult, ToolSpec, VersionStatus } from './types'
+
+/** The API exposed on window.api by the preload script. */
+export interface BookletApi {
+  platform: string
+  project: {
+    /** parentDir skips the folder dialog (used by scripts / MCP). */
+    create(name: string, parentDir?: string): Promise<ProjectOpenResult | null>
+    open(dir?: string): Promise<ProjectOpenResult | null>
+    save(dir: string, project: Project): Promise<void>
+    watch(dir: string): Promise<void>
+  }
+  fs: {
+    read(dir: string, rel: string): Promise<ArrayBuffer>
+    write(dir: string, rel: string, data: ArrayBuffer): Promise<void>
+    stat(dir: string, rels: string[]): Promise<FileStat[]>
+  }
+  preview: {
+    write(dir: string, key: string, png: ArrayBuffer, info: PsdInfo, masks?: Record<string, ArrayBuffer> | null): Promise<void>
+  }
+  editor: {
+    open(dir: string, rel: string): Promise<string | null>
+    reveal(dir: string, rel: string): Promise<void>
+  }
+  settings: {
+    get(): Promise<AppSettings>
+    set(patch: Partial<AppSettings>): Promise<AppSettings>
+  }
+  /** Version history in <booklet>/.versions (main/versions.ts). */
+  versions: {
+    status(dir: string): Promise<VersionStatus>
+    /** Versions reachable from these variations (default all), newest first. */
+    log(dir: string, names?: string[]): Promise<CommitInfo[]>
+    /** Save a version of the folder on the current variation; null when nothing changed. */
+    save(dir: string, message: string, allowEmpty?: boolean): Promise<CommitInfo | null>
+    /** Start a variation (at the current version, or at `from`) and switch to it. */
+    branch(dir: string, name: string, from?: string, note?: string): Promise<BranchInfo>
+    switchTo(dir: string, name: string): Promise<void>
+    /** Put an old version's files back (as unsaved changes on the current variation). */
+    restore(dir: string, id: string): Promise<void>
+    discard(dir: string): Promise<void>
+    meta(dir: string, name: string, patch: { note?: string; rename?: string }): Promise<void>
+    remove(dir: string, name: string): Promise<void>
+    /** path → content hash of a version. */
+    tree(dir: string, id: string): Promise<Record<string, string>>
+    blob(dir: string, hash: string): Promise<ArrayBuffer>
+    /** Write a pack (dialog when out is omitted). full = the whole history, to start a teammate. */
+    exportPack(dir: string, names: string[], full: boolean, out?: string): Promise<PackSummary | null>
+    peek(file?: string): Promise<{ file: string; project: string; by: string; at: number; full: boolean; variations: string[]; versions: number; files: number } | null>
+    importPack(dir: string, file?: string): Promise<{ variations: { name: string; as: string; status: string }[]; versions: number; files: number } | null>
+    /** Make a new booklet folder from a full pack and open it. */
+    openPack(file?: string, parentDir?: string): Promise<ProjectOpenResult | null>
+  }
+  dialog: {
+    confirm(message: string, detail?: string, ok?: string): Promise<boolean>
+    /** Read an SVG: no src = file dialog; src absolute, or relative to dir. null when cancelled. */
+    readSvg(src?: string, dir?: string): Promise<{ name: string; text: string } | null>
+  }
+  mood: {
+    /** Open-file dialog for images; returns absolute paths. */
+    pick(): Promise<string[]>
+    /** Read an image from an absolute path or http(s) URL. */
+    fetch(src: string): Promise<{ name: string; data: ArrayBuffer }>
+    /** Images waiting in the browser inbox (sent from the Pinterest extension). */
+    inbox(): Promise<MoodInboxEntry[]>
+    /** Read one inbox image. */
+    inboxRead(id: string): Promise<{ name: string; data: ArrayBuffer }>
+    /** Remove an entry from the inbox (after import, or to discard it). The result goes back to the bridge. */
+    inboxDone(id: string, result?: { status: 'added' | 'duplicate' | 'failed'; message: string }): Promise<void>
+    /** The open project changed; main tells the browser bridge where images will land. */
+    setTarget(dir: string | null, name?: string): void
+    /** New images arrived in the inbox. */
+    onInbox(cb: () => void): () => void
+  }
+  mcp: {
+    status(): Promise<McpStatus>
+    setEnabled(on: boolean, port?: number): Promise<McpStatus>
+    /** Publish the renderer's command list (sent again whenever it changes). */
+    register(tools: ToolSpec[]): void
+    /** Handle tool calls coming from the MCP server. */
+    onCall(cb: (name: string, args: Record<string, unknown>) => Promise<ToolResult>): () => void
+  }
+  onFaceFileChanged(cb: (rel: string) => void): () => void
+  /** A .bkpack was double-clicked (or passed on the command line). */
+  onOpenPack(cb: (file: string) => void): () => void
+  onMenu(cb: (cmd: string) => void): () => void
+}

@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Launch Booklet Builder. Uses the user-space Node in ~/.local/opt/node if node isn't on PATH.
+set -e
+cd "$(dirname "$(readlink -f "$0")")/.."
+command -v node >/dev/null 2>&1 || export PATH="$HOME/.local/opt/node/bin:$PATH"
+[ -d node_modules ] || npm install
+if [ "$1" = "--dev" ]; then exec npx electron-vite dev; fi
+exec npx electron-vite preview

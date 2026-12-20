@@ -1,0 +1,93 @@
+{
+  "name": "booklet-builder",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Physical booklet / CD-package layout builder with PSD round-trip and 3D preview",
+  "main": "out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "start": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "dist": "electron-vite build && electron-builder --linux --win",
+    "dist:linux": "electron-vite build && electron-builder --linux",
+    "dist:win": "electron-vite build && electron-builder --win"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.187.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.3.2",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@react-three/drei": "^10.7.9",
+    "@react-three/fiber": "^9.8.2",
+    "ag-psd": "^34.2.8",
+    "chokidar": "^6.0.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.187.0",
+    "zustand": "^5.1.0"
+  },
+  "author": "Booklet Builder",
+  "homepage": "https://localhost/booklet-builder",
+  "build": {
+    "appId": "local.booklet.builder",
+    "productName": "Booklet Builder",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "out/**",
+      "package.json"
+    ],
+    "asar": true,
+    "fileAssociations": [
+      {
+        "ext": "bkpack",
+        "name": "Booklet pack",
+        "description": "Booklet Builder pack (versions and PSDs)",
+        "mimeType": "application/x-booklet-pack"
+      }
+    ],
+    "linux": {
+      "target": [
+        "AppImage",
+        "tar.gz"
+      ],
+      "category": "Graphics",
+      "icon": "build/icon.png",
+      "artifactName": "Booklet-Builder-${version}.${ext}",
+      "syncDesktopName": true
+    },
+    "win": {
+      "target": [
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon-256.png",
+      "signAndEditExecutable": false,
+      "artifactName": "Booklet-Builder-${version}-windows.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Booklet-Builder-Setup-${version}.${ext}"
+    }
+  },
+  "desktopName": "booklet-builder.desktop"
+}

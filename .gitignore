@@ -1,0 +1,7 @@
+node_modules/
+out/
+dist/
+*.log
+# booklet projects stay out of git (shared as zips / packs)
+VACOMPBOOKLET/
+*.bkpack

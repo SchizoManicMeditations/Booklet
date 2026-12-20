@@ -423,9 +423,29 @@ function registerIpc() {
     if (!header.full) throw new Error(`This pack only has the new versions of ${Object.keys(header.branches).join(', ')}. Open the booklet first, then import it (or ask ${header.by} for a full pack)`)
     let parent = parentDir ? path.resolve(parentDir.replace(/^~(?=$|[\\/])/, app.getPath('home'))) : null
     if (!parent) {
-      const r = await dialog.showOpenDialog(win!, { title: 'Where should the booklet folder go?', properties: ['openDirectory', 'createDirectory'] })
-      if (r.canceled || !r.filePaths[0]) return null
-      parent = r.filePaths[0]
+      // Ask in words first: a folder picker straight after the file picker looks like the same dialog changing mode (Windows).
+      const name = fileSafe(header.project || 'Booklet')
+      const next = path.dirname(f)
+      const q = await dialog.showMessageBox(win!, {
+        type: 'question',
+        message: `Open “${header.project || 'Booklet'}” from ${header.by || 'a teammate'}`,
+        detail: `The pack becomes a booklet folder named “${name}”.\nPut it next to the pack, in:\n${next}`,
+        buttons: ['Create it there', 'Choose another folder…', 'Cancel'],
+        defaultId: 0,
+        cancelId: 2
+      })
+      if (q.response === 2) return null
+      if (q.response === 0) parent = next
+      else {
+        const r = await dialog.showOpenDialog(win!, {
+          title: `Choose the folder to create “${name}” in`,
+          buttonLabel: 'Create booklet here',
+          defaultPath: next,
+          properties: ['openDirectory', 'createDirectory']
+        })
+        if (r.canceled || !r.filePaths[0]) return null
+        parent = r.filePaths[0]
+      }
     }
     let dir = path.join(parent, fileSafe(header.project || 'Booklet'))
     for (let i = 2; existsSync(dir); i++) dir = path.join(parent, `${fileSafe(header.project || 'Booklet')}-${i}`)

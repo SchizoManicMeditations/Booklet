@@ -50,12 +50,15 @@ folder. Set the commands in **Preferences → VectorCraft & DesignCraft** if the
 - **One layout document for the whole booklet, one page per face**: **File → DesignCraft / InDesign → Lay Out Booklet in
   DesignCraft** makes `faces/<booklet>-layout.designcraft`. It has a page per face, in order (leaves front, back; then
   pockets; then disc labels), each at its own size. The face guides sit on a locked, non-printing `_Booklet guides` layer,
-  and folds are ruler guides. Faces without art are linked to their page. Save in DesignCraft and every linked face updates.
-- Faces that already have a PSD (or an `.ai` / `.pdf` / `.svg`) get it **placed, linked, on their page**, on a locked
+  and folds are ruler guides. It is the **final-draft view**: faces keep their own files, and faces without art stay
+  that way (Create PSD & Open), so Photocraft and VectorCraft stay the editors.
+- Each face's PSD (or `.ai` / `.pdf` / `.svg`) is **placed, linked, on its page**, on a locked
   `Face art (linked from Booklet)` layer under your own, so the document shows the whole booklet and Photocraft saves
-  show up there. Those faces keep using their own file in the app (paper, `#cut` and finishes stay exact). DesignCraft
-  can't hide layers inside a placed PSD, so its `_PAPER` fill shows there. For a layout document made before this,
-  use **File → DesignCraft / InDesign → Place Face PSDs in Layout Document…** (save and close it in DesignCraft first).
+  show up there. DesignCraft can't hide layers inside a placed PSD, so its `_PAPER` fill shows there. **Open Booklet
+  Layout in DesignCraft** places the art of faces that got a file since (or use **Place Face PSDs in Layout
+  Document…**; save and close the document in DesignCraft first).
+- Booklets laid out with an older version linked their blank faces to the document's pages: **Edit Faces in Photocraft /
+  VectorCraft Again** gives them back to Photocraft and VectorCraft.
 - **Open Layout Document as Booklet…** links an existing `.designcraft`, `.idml` or InDesign `.indd` document's pages
   to the faces, in the same order. It reports pages of a different size. `.indd` is converted to a `.designcraft` copy,
   because DesignCraft can't save `.indd`.

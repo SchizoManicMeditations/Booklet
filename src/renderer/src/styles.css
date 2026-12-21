@@ -499,3 +499,15 @@ button.x:hover { color: var(--ink); }
 .compare-wipe { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,0.4); pointer-events: none; }
 .compare-slider { position: absolute; left: 8px; right: 8px; bottom: 8px; }
 .compare-none { display: grid; place-items: center; aspect-ratio: 0.7; background: rgba(0,0,0,0.06); color: var(--muted, #666); font-size: 11px; }
+
+/* ---------- inspector tidy-up ---------- */
+.item-block { display: flex; flex-direction: column; gap: 4px; padding: 6px 0; border-top: 1px solid var(--line); }
+.item-block:first-child { border-top: 0; padding-top: 0; }
+.prop > .row { min-width: 0; }
+.add-row { margin-top: 4px; padding-top: 6px; border-top: 1px solid var(--line); align-items: start; }
+.add-row > .row { flex-wrap: wrap; gap: 2px; }
+.add-row > label { line-height: var(--row); }
+.panel-foot { display: flex; gap: 6px; justify-content: flex-end; padding: 8px; }
+.warn { color: var(--ink); line-height: 1.4; }
+.path { font-family: var(--mono); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.btn.wide { flex: 1; }

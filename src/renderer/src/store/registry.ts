@@ -1335,15 +1335,14 @@ const CMDS: Command[] = [
     title: 'Lay out in DesignCraft',
     group: 'File',
     description:
-      'Make one DesignCraft document for the whole booklet: a page per face in order (leaves front, back; then pockets; then disc labels), each at its own size, with the face guides on a locked non-printing "_Booklet guides" layer and folds as ruler guides. Faces without art are linked to their page (all: every face). Saving it in DesignCraft updates every linked face.',
+      'Make one DesignCraft document for the whole booklet, the final-draft view: a page per face in order (leaves front, back; then pockets; then disc labels), each at its own size, with the face guides on a locked non-printing "_Booklet guides" layer, folds as ruler guides, and each face\'s PSD / vector art placed, linked. Faces keep their own files (faces without one stay that way and get a PSD as usual): Photocraft and VectorCraft stay the editors.',
     params: {
-      all: bool('Link every face to its page, also faces that have a PSD or other file now (those files are kept).'),
       path: str('Project-relative path (default faces/<booklet>-layout.designcraft).'),
       overwrite: bool('Replace an existing document without asking.'),
       open: bool('Also open it in DesignCraft.')
     },
     run: async (a) => {
-      const r = await C.createLayoutDoc({ all: asBool(a, 'all'), path: asStr(a, 'path'), overwrite: asBool(a, 'overwrite') })
+      const r = await C.createLayoutDoc({ path: asStr(a, 'path'), overwrite: asBool(a, 'overwrite') })
       if (!r) return { cancelled: true }
       if (asBool(a, 'open')) await C.openLayoutInDesignCraft()
       return r
@@ -1357,6 +1356,15 @@ const CMDS: Command[] = [
       "Put the art of faces that use their own file (PSD, .ai, .pdf, .svg) onto their pages of the booklet's DesignCraft document, linked (edits in Photocraft show there too), on a locked layer under the others. Those faces keep using their own file. Art already on its page is skipped. Saves the document: it should not have unsaved changes open in DesignCraft.",
     params: { path: str('Project-relative layout document. Default: the one the booklet uses.') },
     run: async (a) => (await C.placeArtInLayout(asStr(a, 'path'))) ?? { cancelled: true }
+  },
+  {
+    name: 'unlink_layout',
+    title: 'Edit faces in Photocraft / VectorCraft again',
+    group: 'File',
+    description:
+      "Faces that show a page of the booklet's layout document go back to no art file, so Create PSD & Open (Photocraft) or VectorCraft edits them. The document stays the booklet's final-draft view; re-run place_art_in_layout once they have PSDs. Returns the faces unlinked.",
+    params: { path: str('Project-relative layout document. Default: the booklet\'s.') },
+    run: async (a) => (await C.unlinkLayoutDoc(asStr(a, 'path'))) ?? { cancelled: true }
   },
   {
     name: 'link_layout',

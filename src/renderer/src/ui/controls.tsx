@@ -204,12 +204,13 @@ export function Seg<T extends string>(props: { value: T; options: { value: T; la
 }
 
 const openSections = new Map<string, boolean>()
-export function Section(props: { title: ReactNode; id: string; children: ReactNode; right?: ReactNode; defaultOpen?: boolean }) {
+export function Section(props: { title: ReactNode; id: string; children: ReactNode; right?: ReactNode; defaultOpen?: boolean; onMenu?: (e: React.MouseEvent) => void }) {
   const [open, setOpen] = useState(openSections.get(props.id) ?? props.defaultOpen ?? true)
   return (
-    <div className="section">
+    <div className="section" id={'sec-' + props.id}>
       <div
         className="section-head"
+        onContextMenu={props.onMenu}
         onClick={() => {
           openSections.set(props.id, !open)
           setOpen(!open)

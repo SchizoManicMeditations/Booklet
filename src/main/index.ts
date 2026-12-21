@@ -9,7 +9,7 @@ import { faceFileKind, newProject } from '@shared/defaults'
 import type { AppSettings, CollabEvent, CollabPresence, CollabStatus, CraftRender, FileStat, McpStatus, MoodInboxEntry, Project, ProjectOpenResult, PsdInfo, ToolResult, ToolSpec } from '@shared/types'
 import { convertLayout, craftStatus, createLayout, createVector, openInApp, placeArt, renderCraft, setCraftCommands, type LayoutPageSpec } from './crafts'
 import { McpServer } from './mcp'
-import { checkForUpdates } from './updater'
+import { checkForUpdates, cleanUpdateLeftovers } from './updater'
 import { CollabSession } from './collab'
 import { VersionStore } from './versions'
 
@@ -803,6 +803,7 @@ app.whenReady().then(async () => {
   registerIpc()
   createWindow()
   void startInbox()
+  void cleanUpdateLeftovers()
   if (process.env.BOOKLET_AUTOTEST) void runAutotest(process.env.BOOKLET_AUTOTEST)
   else if (app.isPackaged) setTimeout(() => void checkForUpdates(win, true), 8000)
   app.on('activate', () => {

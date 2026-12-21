@@ -830,9 +830,11 @@ export async function openFaceInVectorCraft(id: string, side: FaceSide) {
 
 /**
  * One DesignCraft document for the whole booklet: a page per face (layoutFaces order) at its own size, the face guides
- * on a locked non-printing layer, fold lines as ruler guides. Faces without art (or all of them) are linked to their page.
+ * on a locked non-printing layer, fold lines as ruler guides, each face's art placed on its page. It is the final-draft view:
+ * faces keep their own PSD / vector file (and faces without one stay that way, to get a PSD), so Photocraft and
+ * VectorCraft stay the editors. The project remembers it as layoutDoc.
  */
-export async function createLayoutDoc(opts: { all?: boolean; overwrite?: boolean; path?: string } = {}): Promise<{ path: string; pages: number; linked: number; artPlaced: number } | null> {
+export async function createLayoutDoc(opts: { overwrite?: boolean; path?: string } = {}): Promise<{ path: string; pages: number; artPlaced: number } | null> {
   const { dir } = S()
   if (!dir) return null
   const p = P()
@@ -859,19 +861,41 @@ export async function createLayoutDoc(opts: { all?: boolean; overwrite?: boolean
   // the art faces have now (PSDs, placeable vector files) goes onto their pages, so the document shows the whole booklet
   const art = artItems(p, faces, 0, rel)
   const pl = art.length ? await api.craft.placeArt(dir, rel, art) : { placed: 0 }
-  let linked = 0
   edit((x) => {
-    layoutFaces(x).forEach(({ face }, i) => {
-      if (opts.all || !face.psd || face.psd === rel) {
-        face.psd = rel
-        face.page = i
-        linked++
-      }
-    })
+    x.layoutDoc = rel
+    // faces that showed a replaced document's pages get fresh pages of the new one
+    layoutFaces(x).forEach(({ face }, i) => face.psd === rel && (face.page = i))
   })
-  S().toast(`Created ${rel}: ${faces.length} pages, ${pl.placed} with face art placed, ${linked} face${linked === 1 ? '' : 's'} linked`)
+  S().toast(`Created ${rel}: ${faces.length} pages, ${pl.placed} with face art placed`)
   await reloadAllPreviews()
-  return { path: rel, pages: faces.length, linked, artPlaced: pl.placed }
+  return { path: rel, pages: faces.length, artPlaced: pl.placed }
+}
+
+/** The booklet's layout document: the one it made (layoutDoc), else one faces show (link_layout, older booklets). */
+export function layoutDocOf(p: Project): string | undefined {
+  return p.layoutDoc ?? layoutFaces(p).find((f) => f.face.psd && faceFileKind(f.face.psd) === 'layout')?.face.psd ?? undefined
+}
+
+/**
+ * Faces that show a page of the layout document go back to no art file (Create PSD & Open), so Photocraft / VectorCraft
+ * edit them; the document stays the booklet's final-draft view (layoutDoc). Returns the faces unlinked.
+ */
+export async function unlinkLayoutDoc(docRel?: string): Promise<{ path: string; unlinked: string[] } | null> {
+  const p = P()
+  const rel = docRel ?? layoutDocOf(p)
+  if (!rel) throw new Error('The booklet has no layout document')
+  const unlinked = layoutFaces(p).filter((f) => f.face.psd === rel).map((f) => f.label)
+  edit((x) => {
+    x.layoutDoc = rel
+    for (const { face } of layoutFaces(x))
+      if (face.psd === rel) {
+        face.psd = null
+        delete face.page
+      }
+  })
+  S().toast(unlinked.length ? `${unlinked.length} face${unlinked.length === 1 ? '' : 's'} no longer use ${rel}` : `No face uses ${rel}`)
+  await reloadAllPreviews()
+  return { path: rel, unlinked }
 }
 
 /** Art DesignCraft can place: PSDs and vector files other than VectorCraft's own. */
@@ -888,12 +912,12 @@ function artItems(p: Project, faces: ReturnType<typeof layoutFaces>, offset: num
  * Put the art of faces that use their own file (PSD, .ai, .pdf, .svg) onto their pages of the booklet's layout document,
  * linked, on a locked layer under the others. Pages are matched as the document is linked (face i on page i by default).
  */
-export async function placeArtInLayout(docRel?: string, ask = false) {
+export async function placeArtInLayout(docRel?: string, ask = false, quiet = false) {
   const { dir } = S()
   if (!dir) return null
   const p = P()
   const faces = layoutFaces(p)
-  const rel = docRel ?? faces.find((f) => f.face.psd && faceFileKind(f.face.psd) === 'layout')?.face.psd
+  const rel = docRel ?? layoutDocOf(p)
   if (!rel) throw new Error('The booklet has no layout document yet: use Lay Out Booklet in DesignCraft')
   // offset from the faces already linked to it (link_layout may start at a later face); the most common one wins
   const counts = new Map<number, number>()
@@ -901,25 +925,34 @@ export async function placeArtInLayout(docRel?: string, ask = false) {
   const offset = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0
   const items = artItems(p, faces, offset, rel)
   if (!items.length) {
-    S().toast('No PSD or vector art to place: every face uses the layout document or has no file')
+    if (!quiet) S().toast('No PSD or vector art to place: every face uses the layout document or has no file')
     return { placed: 0, skipped: 0, warnings: [] }
   }
   if (ask && !(await api.dialog.confirm(`Place the art of ${items.length} faces in ${rel}?`, 'Each face\'s PSD (or .ai / .pdf / .svg) is placed, linked, on its page, on a locked layer under your own. The document is saved: save and close it in DesignCraft first.', 'Place art'))) return null
   const r = await api.craft.placeArt(dir, rel, items)
-  S().toast(`${rel}: placed ${r.placed} face file${r.placed === 1 ? '' : 's'}${r.skipped ? `, ${r.skipped} already there` : ''}`)
+  if (!quiet || r.placed) S().toast(`${rel}: placed ${r.placed} face file${r.placed === 1 ? '' : 's'}${r.skipped ? `, ${r.skipped} already there` : ''}`)
   for (const w of r.warnings) S().toast(w, 'error')
   return { path: rel, ...r }
 }
 
-export async function openLayoutInDesignCraft(opts: { all?: boolean } = {}) {
+export async function openLayoutInDesignCraft() {
   const { dir } = S()
   if (!dir) return
-  const existing = layoutFaces(P()).find((f) => f.face.psd && faceFileKind(f.face.psd) === 'layout')?.face.psd
-  const rel = existing ?? (await createLayoutDoc(opts))?.path
+  let existing = layoutDocOf(P())
+  if (existing && !(await api.fs.stat(dir, [existing]))[0].exists) existing = undefined
+  const rel = existing ?? (await createLayoutDoc())?.path
   if (!rel) return
+  // an existing document (made before art placement, or faces given PSDs since) gets the art it lacks; placed art is skipped
+  if (existing) {
+    try {
+      await placeArtInLayout(rel, false, true)
+    } catch (e) {
+      S().toast(`Could not place face art in ${rel}: ${(e as Error).message}`, 'error')
+    }
+  }
   const err = await api.editor.open(dir, rel)
   if (err) S().toast(`Could not open DesignCraft: ${err}`, 'error')
-  else S().set('hint', `Opened ${rel} in DesignCraft. Save there and the faces update.`)
+  else S().set('hint', `Opened ${rel} in DesignCraft: each face's art is placed there, linked. Edit faces in Photocraft / VectorCraft; their saves show up in it.`)
 }
 
 /**

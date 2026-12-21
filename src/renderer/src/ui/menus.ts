@@ -507,13 +507,14 @@ export function viewItems(): MenuItem[] {
       label: 'Inspector',
       submenu: (
         [
-          ['item', 'Leaf / Face'],
+          ['item', 'Item'],
           ['material', 'Material'],
-          ['binding', 'Binding'],
-          ['project', 'Project'],
-          ['checks', 'Checks']
+          ['project', 'Booklet (Project & Binding)'],
+          ['checks', 'Checks'],
+          ['versions', 'Versions'],
+          ['team', 'Team']
         ] as const
-      ).map(([tab, label]) => ({ label, checked: st.tab === tab, action: () => void R('show_inspector', { tab }) }))
+      ).map(([tab, label]) => ({ label, checked: st.tab === tab || (tab === 'project' && st.tab === 'binding'), action: () => void R('show_inspector', { tab }) }))
     }
   ]
 }
@@ -551,13 +552,16 @@ export function fileItems(): MenuItem[] {
       disabled: !s.project,
       submenu: s.project
         ? (() => {
-            const doc = C.layoutFaces(s.project).find((f) => f.face.psd && faceFileKind(f.face.psd) === 'layout')?.face.psd
+            const doc = C.layoutDocOf(s.project)
+            const linked = !!doc && C.layoutFaces(s.project).some((f) => f.face.psd === doc)
+            const err = (e: Error) => S().toast(String(e.message ?? e), 'error')
             return [
-              { label: doc ? 'Open Booklet Layout in DesignCraft' : 'Lay Out Booklet in DesignCraft', action: () => void C.openLayoutInDesignCraft() },
-              { label: 'Open Layout Document as Booklet (DesignCraft, IDML, InDesign)…', action: () => void R('link_layout', {}) },
-              { label: 'Place Face PSDs in Layout Document…', disabled: !doc, action: () => void C.placeArtInLayout(undefined, true).catch((e) => S().toast(String(e.message ?? e), 'error')) },
+              { label: doc ? 'Open Booklet Layout in DesignCraft' : 'Lay Out Booklet in DesignCraft', action: () => void C.openLayoutInDesignCraft().catch(err) },
+              { label: 'Place Face PSDs in Layout Document…', disabled: !doc, action: () => void C.placeArtInLayout(undefined, true).catch(err) },
+              { label: 'Edit Faces in Photocraft / VectorCraft Again', disabled: !linked, action: () => void R('unlink_layout', {}) },
               { sep: true } as MenuItem,
-              { label: 'New Layout Document, Every Face…', action: () => void R('create_layout', { all: true, open: true }) }
+              { label: 'New Layout Document…', action: () => void R('create_layout', { open: true }) },
+              { label: 'Open Layout Document as Booklet (DesignCraft, IDML, InDesign)…', action: () => void R('link_layout', {}) }
             ] as MenuItem[]
           })()
         : []

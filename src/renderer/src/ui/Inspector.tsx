@@ -1,6 +1,7 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
+import { showMenu, type MenuItem } from './ContextMenu'
 import { faceFileKind, frostOf, RING_PRESETS, SIZE_PRESETS } from '@shared/defaults'
-import type { Disc, FaceSide, FaceSource, FoldDir, Material, MaterialKind, Pocket, PocketOpen, TabEdge } from '@shared/types'
+import type { Disc, Face, FaceSide, FaceSource, FoldDir, Material, MaterialKind, Pocket, PocketOpen, TabEdge } from '@shared/types'
 import { discLabel, discsInPocket, faceKey, faceLabel, fmt, materialOf, pageNumber, pocketById, pocketInner, pocketLabel, stackThickness, unfoldedWidth } from '../model/geometry'
 import { run as R } from '../store/registry'
 import { expectedPx, validate } from '../model/validate'
@@ -9,7 +10,7 @@ import { api, S, useStore, type InspectorTab } from '../store/store'
 import { Check, ColorField, NumberField, Prop, Section, Select, Seg, TextField } from './controls'
 import { MatDot } from './Outliner'
 import { StatusIcon } from './StatusIcon'
-import { openLabel } from './menus'
+import { discItems, faceItems, leafItems, openLabel, pocketItems } from './menus'
 import { MoodTab, PageMoodSection } from './MoodInspector'
 import { VersionsTab } from './VersionsPanel'
 import { TeamTab } from './TeamPanel'
@@ -17,27 +18,30 @@ import { useCollab } from '../store/collab'
 
 export function Inspector() {
   const tab = useStore((s) => s.tab)
-  const view = useStore((s) => s.view)
   const project = useStore((s) => s.project)!
   const runtime = useStore((s) => s.runtime)
   const issues = useMemo(() => validate(project, runtime), [project, runtime])
   const errs = issues.filter((i) => i.level !== 'info').length
-  const tabs: [InspectorTab, string][] = [
-    ['item', view === 'board' ? 'Board' : 'Item'],
-    ['material', 'Material'],
-    ['binding', 'Binding'],
-    ['project', 'Project'],
-    ['checks', 'Checks'],
-    ['versions', 'Versions'],
-    ['team', 'Team']
+  // 'binding' is kept as an id (menus, MCP show_inspector) but lives in the Booklet tab
+  const shown: InspectorTab = tab === 'binding' ? 'project' : tab
+  const tabs: [InspectorTab, string, string][] = [
+    ['item', 'Item', 'The selected leaf, face, pocket, disc or moodboard item'],
+    ['material', 'Material', 'Stocks: weight, surface and print settings'],
+    ['project', 'Booklet', 'Project, binding rings and notes'],
+    ['checks', 'Checks', 'Problems found in the booklet'],
+    ['versions', 'Versions', 'Saved versions and variations'],
+    ['team', 'Team', 'Live session']
   ]
   const live = useCollab((s) => s.status.state === 'live' || s.status.state === 'reconnecting')
   const waiting = useCollab((s) => s.log.filter((l) => l.file && l.state === 'new').length)
+  useEffect(() => {
+    if (tab === 'binding') document.getElementById('sec-rings')?.scrollIntoView({ block: 'start' })
+  }, [tab])
   return (
     <div className="panel right" style={{ flex: 1 }}>
       <div className="tabs">
-        {tabs.map(([id, label]) => (
-          <button key={id} className={tab === id ? 'on' : ''} onClick={() => S().set('tab', id)}>
+        {tabs.map(([id, label, title]) => (
+          <button key={id} title={title} className={shown === id ? 'on' : ''} onClick={() => S().set('tab', id)}>
             {label}
             {id === 'checks' && errs > 0 && <span className="badge">{errs}</span>}
             {id === 'team' && live && (waiting > 0 ? <span className="badge">{waiting}</span> : <span className="live-dot" />)}
@@ -45,10 +49,9 @@ export function Inspector() {
         ))}
       </div>
       <div className="panel-body">
-        {tab === 'item' && <ItemTab />}
-        {tab === 'material' && <MaterialTab />}
-        {tab === 'binding' && <BindingTab />}
-        {tab === 'project' && <ProjectTab />}
+        {shown === 'item' && <ItemTab />}
+        {shown === 'material' && <MaterialTab />}
+        {shown === 'project' && <BookletTab />}
         {tab === 'checks' && <ChecksTab issues={issues} />}
         {tab === 'versions' && <VersionsTab />}
         {tab === 'team' && <TeamTab />}
@@ -62,6 +65,29 @@ export function Inspector() {
 function ItemTab() {
   const view = useStore((s) => s.view)
   return view === 'board' ? <MoodTab /> : <LeafTab />
+}
+
+/** Status as five icon buttons plus its name: the same control for faces, disc labels and pocket art. */
+function StatusProp({ f, onChange }: { f: Face; onChange: (v: Face['status']) => void }) {
+  return (
+    <Prop label="Status">
+      <Seg value={f.status} options={C.STATUSES.map((s) => ({ value: s.id, label: <StatusIcon s={s.id} />, title: s.label }))} onChange={onChange} />
+      <span className="muted">{C.STATUSES.find((s) => s.id === f.status)!.label}</span>
+    </Prop>
+  )
+}
+
+/** The art file: its path, Reload, and a ⋯ menu with everything else (the same menu as right-click). */
+function FileProp({ f, busy, onReload, menu, title }: { f: Face; busy?: boolean; onReload: () => void; menu: () => MenuItem[]; title?: string }) {
+  return (
+    <Prop label="File" title={title}>
+      <span className={'grow path' + (f.psd ? '' : ' muted')} title={f.psd ?? ''}>
+        {busy ? 'reading…' : f.psd ?? 'none yet'}
+      </span>
+      <button className="btn ghost icon" title="Reload preview (R)" disabled={!f.psd} onClick={onReload}>↻</button>
+      <button className="btn ghost icon" title="More: other file, VectorCraft, reveal…" onClick={(e) => showMenu(e, menu())}>⋯</button>
+    </Prop>
+  )
 }
 
 function DiscTab({ id }: { id: string }) {
@@ -122,22 +148,16 @@ function DiscTab({ id }: { id: string }) {
           <Check value={d.whiteBase} onChange={(v) => ed((x) => void (x.whiteBase = v))} label="White base under the art" />
         </Prop>
       </Section>
-      <Section id="disc-label" title="Label">
-        <Prop label="Status">
-          <Select value={d.face.status} options={C.STATUSES.map((s) => ({ value: s.id, label: `${s.glyph} ${s.label}` }))} onChange={(v) => C.setStatus(id, 'front', v)} />
-        </Prop>
-        <div className="kv">
-          <span>PSD</span>
-          <span className="mono">{d.face.psd ?? '—'}</span>
-          <span>Preview</span>
-          <span className="mono">{rt?.busy ? 'reading…' : rt?.rev ? 'yes' : 'none'}</span>
-        </div>
-        <div className="row" style={{ marginTop: 6, gap: 6 }}>
-          <button onClick={() => void C.openFace(id, 'front')}>{openLabel(d.face, 'Create PSD & open')}</button>
-          {d.face.psd && <button onClick={() => void C.refreshFace(id, 'front')}>Reload</button>}
-          <button onClick={() => C.deleteDisc(id)}>Delete disc</button>
+      <Section id="disc-label" title="Label art" onMenu={(e) => showMenu(e, discItems(id))}>
+        <StatusProp f={d.face} onChange={(v) => C.setStatus(id, 'front', v)} />
+        <FileProp f={d.face} busy={rt?.busy} onReload={() => void C.refreshFace(id, 'front')} menu={() => discItems(id)} />
+        <div className="row">
+          <button className="btn primary wide" onClick={() => void C.openFace(id, 'front')}>{openLabel(d.face, 'Create label PSD & open')}</button>
         </div>
       </Section>
+      <div className="panel-foot">
+        <button className="btn" onClick={() => C.deleteDisc(id)}>Delete disc</button>
+      </div>
     </>
   )
 }
@@ -203,7 +223,7 @@ function PocketTab({ id }: { id: string }) {
             <NumberField value={k.notchMm} unit="mm" min={0} max={80} onChange={(v, key) => ed((x) => void (x.notchMm = v), key)} />
           </div>
         </Prop>
-        <div className="kv" style={{ marginTop: 4 }}>
+        <div className="kv">
           <span>Inside</span>
           <span className="mono">{fmt(inner.w)} × {fmt(inner.h)} mm</span>
         </div>
@@ -217,7 +237,7 @@ function PocketTab({ id }: { id: string }) {
           </div>
         ))}
         {k.contents.map((c) => (
-          <div key={c.id} style={{ marginBottom: 6 }}>
+          <div key={c.id} className="item-block">
             <Prop label="Item">
               <TextField value={c.name} onChange={(v) => C.updatePocketItem(id, c.id, { name: v })} />
               <button className="btn ghost icon" title="Remove" onClick={() => C.deletePocketItem(id, c.id)}>×</button>
@@ -242,22 +262,16 @@ function PocketTab({ id }: { id: string }) {
           <button className="btn" onClick={() => C.addPocketItem(id)}>+ Insert card</button>
         </div>
       </Section>
-      <Section id="pocket-art" title="Pocket art">
-        <Prop label="Status">
-          <Select value={k.face.status} options={C.STATUSES.map((s) => ({ value: s.id, label: `${s.glyph} ${s.label}` }))} onChange={(v) => C.setStatus(id, 'front', v)} />
-        </Prop>
-        <div className="kv">
-          <span>PSD</span>
-          <span className="mono">{k.face.psd ?? '—'}</span>
-          <span>Preview</span>
-          <span className="mono">{rt?.busy ? 'reading…' : rt?.rev ? 'yes' : 'none'}</span>
-        </div>
-        <div className="row" style={{ marginTop: 6, gap: 6 }}>
-          <button onClick={() => void C.openFace(id, 'front')}>{openLabel(k.face, 'Create PSD & open')}</button>
-          {k.face.psd && <button onClick={() => void C.refreshFace(id, 'front')}>Reload</button>}
-          <button onClick={() => C.deletePocket(id)}>Delete pocket</button>
+      <Section id="pocket-art" title="Pocket art" onMenu={(e) => showMenu(e, pocketItems(id))}>
+        <StatusProp f={k.face} onChange={(v) => C.setStatus(id, 'front', v)} />
+        <FileProp f={k.face} busy={rt?.busy} onReload={() => void C.refreshFace(id, 'front')} menu={() => pocketItems(id)} />
+        <div className="row">
+          <button className="btn primary wide" onClick={() => void C.openFace(id, 'front')}>{openLabel(k.face, 'Create pocket PSD & open')}</button>
         </div>
       </Section>
+      <div className="panel-foot">
+        <button className="btn" onClick={() => C.deletePocket(id)}>Delete pocket</button>
+      </div>
     </>
   )
 }
@@ -265,6 +279,7 @@ function PocketTab({ id }: { id: string }) {
 function LeafPanel() {
   const project = useStore((s) => s.project)!
   const sel = useStore((s) => s.selection)
+  const unfold = useStore((s) => s.unfold)
   const leaf = project.leaves.find((l) => l.id === sel.leafId)
   if (!leaf) return <div className="empty">Select a leaf or face in the outliner or on the canvas.</div>
   const id = leaf.id
@@ -272,16 +287,46 @@ function LeafPanel() {
   const size = SIZE_PRESETS.find((s) => s.w === leaf.widthMm && s.h === leaf.heightMm)
   const ed = (fn: Parameters<typeof C.editLeaf>[1], k?: string) => C.editLeaf(id, fn, k)
   const side = sel.side ?? 'front'
+  const index = project.leaves.indexOf(leaf)
+  const next = project.leaves[index + 1]
+
+  const has = {
+    foldout: leaf.extraPanels.length > 0,
+    cutouts: !!leaf.cutouts?.length,
+    tabs: !!leaf.tabs?.length,
+    diecut: !!(leaf.outline || leaf.shapes?.length),
+    pockets: !!leaf.pockets?.length
+  }
+  const tabMenu = (): MenuItem[] => [
+    { label: 'On the fore edge', action: () => C.addTab(id, { edge: 'fore' }) },
+    { label: 'On the top edge', action: () => C.addTab(id, { edge: 'top', atMm: leaf.widthMm / 2 }) },
+    { sep: true },
+    { label: 'Stagger from here to the last leaf', action: () => void R('stagger_tabs', { from: id, to: String(project.leaves.length), edge: 'fore', replace: true }) }
+  ]
+  const dieMenu = (): MenuItem[] => [
+    { label: 'Window from SVG…', action: () => void R('add_svg_cut', { leaf: id }).catch(() => {}) },
+    { label: 'Outline from SVG…', action: () => void R('set_outline', { leaf: id }).catch(() => {}) }
+  ]
+  const pocketMenu = (): MenuItem[] => [
+    { label: 'On the front', action: () => C.addPocket(id, { side: 'front' }) },
+    { label: 'On the back', action: () => C.addPocket(id, { side: 'back' }) }
+  ]
+  const addCutout = () => C.addCutout([id], unfoldedWidth(leaf) / 2, -leaf.offsetYMm, [20])
 
   return (
     <>
-      <Section id="leaf" title={<>Leaf <span className="muted mono">{String(project.leaves.indexOf(leaf) + 1).padStart(2, '0')}</span></>}>
+      <Section
+        id="leaf"
+        title={<>Leaf <span className="muted mono">{String(index + 1).padStart(2, '0')}</span></>}
+        right={<span className="muted mono" title="Page numbers of the front and back">p{pageNumber(project, id, 'front')} · p{pageNumber(project, id, 'back')}</span>}
+        onMenu={(e) => showMenu(e, leafItems(id))}
+      >
         <Prop label="Name">
           <TextField value={leaf.name} onChange={(v) => ed((l) => void (l.name = v))} />
         </Prop>
-        <Prop label="Material">
+        <Prop label="Material" title={`${m.thicknessMm} mm · ${m.gsm} gsm`}>
           <MatDot m={m} />
-          <Select value={leaf.materialId} options={project.materials.map((x) => ({ value: x.id, label: x.name }))} onChange={(v) => C.setMaterial(id, v)} />
+          <Select value={leaf.materialId} options={project.materials.map((x) => ({ value: x.id, label: `${x.name} · ${x.gsm} gsm` }))} onChange={(v) => C.setMaterial(id, v)} />
         </Prop>
         <Prop label="Size">
           <Select
@@ -299,31 +344,37 @@ function LeafPanel() {
             <NumberField value={leaf.heightMm} unit="mm" min={10} max={1000} onChange={(v, k) => ed((l) => void (l.heightMm = v), k)} />
           </div>
         </Prop>
-        <Prop label="Offset Y" title="Vertical offset from spine centre (+ = down)">
+        <Prop label="Offset Y" title="Vertical offset from the spine centre (+ = down)">
           <NumberField value={leaf.offsetYMm} unit="mm" min={-300} max={300} onChange={(v, k) => ed((l) => void (l.offsetYMm = v), k)} />
         </Prop>
         <Prop label="">
           <Check value={leaf.punched} onChange={(v) => ed((l) => void (l.punched = v))} label="Punched for rings" />
         </Prop>
-        <div className="kv" style={{ marginTop: 4 }}>
-          <span>Unfolded</span>
-          <span className="mono">{fmt(unfoldedWidth(leaf))} × {fmt(leaf.heightMm)} mm</span>
-          <span>Thickness</span>
-          <span className="mono">{m.thicknessMm} mm · {m.gsm} gsm</span>
-          <span>Pages</span>
-          <span className="mono">p{pageNumber(project, id, 'front')} / p{pageNumber(project, id, 'back')}</span>
-        </div>
+        {!(has.foldout && has.cutouts && has.tabs && has.diecut && has.pockets) && (
+          <div className="prop add-row">
+            <label>Add</label>
+            <div className="row">
+            {!has.foldout && <button className="btn ghost" title="A panel that folds out from the fore edge" onClick={() => C.addPanel(id, 'front')}>+ Foldout</button>}
+            {!has.cutouts && <button className="btn ghost" title="A round hole through the leaf" onClick={addCutout}>+ Cut-out</button>}
+            {!has.tabs && <button className="btn ghost" title="An index tab" onClick={(e) => showMenu(e, tabMenu())}>+ Tab ▾</button>}
+            {!has.diecut && <button className="btn ghost" title="A die-cut window or outline from an SVG" onClick={(e) => showMenu(e, dieMenu())}>+ Die-cut ▾</button>}
+            {!has.pockets && <button className="btn ghost" title="A glued pocket" onClick={(e) => showMenu(e, pocketMenu())}>+ Pocket ▾</button>}
+            </div>
+          </div>
+        )}
       </Section>
 
-      <Section id="panels" title={<>Foldout <span className="muted">{leaf.extraPanels.length ? `${leaf.extraPanels.length + 1} panels` : 'none'}</span></>} defaultOpen={leaf.extraPanels.length > 0}>
-        <div className="prop">
-          <label>Panel 1</label>
-          <span className="muted mono">{fmt(leaf.widthMm)}mm · on rings</span>
-        </div>
-        {leaf.extraPanels.map((p, i) => (
-          <div className="prop" key={i}>
-            <label>Panel {i + 2}</label>
-            <div className="row grow">
+      {has.foldout && (
+        <Section
+          id="panels"
+          title={<>Foldout <span className="muted">{leaf.extraPanels.length + 1} panels · {fmt(unfoldedWidth(leaf))} mm open</span></>}
+          right={<button className="btn ghost" onClick={() => C.toggleUnfold(id)}>{unfold[id] ? 'Fold (3D)' : 'Unfold (3D)'}</button>}
+        >
+          <Prop label="Panel 1">
+            <span className="muted mono">{fmt(leaf.widthMm)} mm · on the rings</span>
+          </Prop>
+          {leaf.extraPanels.map((p, i) => (
+            <Prop key={i} label={`Panel ${i + 2}`}>
               <NumberField value={p.widthMm} unit="mm" min={10} max={1000} onChange={(v, k) => ed((l) => void (l.extraPanels[i].widthMm = v), k)} />
               <Seg<FoldDir>
                 value={p.fold}
@@ -333,125 +384,130 @@ function LeafPanel() {
                 ]}
                 onChange={(v) => ed((l) => void (l.extraPanels[i].fold = v))}
               />
+              {i === leaf.extraPanels.length - 1 ? (
+                <button className="btn ghost icon" title="Remove the last panel" onClick={() => C.removePanel(id)}>×</button>
+              ) : (
+                <span style={{ width: 22 }} />
+              )}
+            </Prop>
+          ))}
+          <div className="row" style={{ justifyContent: 'flex-end' }}>
+            <button className="btn" onClick={() => C.addPanel(id, 'front')}>+ Panel</button>
+          </div>
+        </Section>
+      )}
+
+      {has.cutouts && (
+        <Section id="cutouts" title={<>Cut-outs <span className="muted">{leaf.cutouts!.length}</span></>} right={<button className="btn ghost" onClick={addCutout}>+ Cut-out</button>}>
+          {leaf.cutouts!.map((c) => (
+            <div key={c.id} className="item-block">
+              <Prop label="Name">
+                <TextField value={c.label ?? ''} placeholder="Cut-out" onChange={(v) => C.updateCutout(c.id, { label: v || undefined })} />
+                <button className="btn ghost icon" title="Delete cut-out" onClick={() => C.deleteCutouts([c.id])}>×</button>
+              </Prop>
+              <Prop label="X · Y" title="Centre: X from the binding edge, Y from the spine centre (+ = down). The same numbers line up through every leaf.">
+                <div className="prop2 grow">
+                  <NumberField value={c.xMm} unit="mm" min={-50} max={1000} onChange={(v, k) => C.updateCutout(c.id, { xMm: v }, k)} />
+                  <NumberField value={c.yMm} unit="mm" min={-500} max={500} onChange={(v, k) => C.updateCutout(c.id, { yMm: v }, k)} />
+                </div>
+              </Prop>
+              <Prop label="Ø">
+                <div className="prop2 grow">
+                  <NumberField value={c.diameterMm} unit="mm" min={1} max={500} onChange={(v, k) => C.updateCutout(c.id, { diameterMm: v }, k)} />
+                  <button
+                    className="btn"
+                    disabled={!next}
+                    title={next ? `Cut the same circle through the next leaf (${next.name})` : 'This is the last leaf'}
+                    onClick={() => next && C.addCutout([next.id], c.xMm, c.yMm, [c.diameterMm], c.label)}
+                  >
+                    Repeat on next leaf
+                  </button>
+                </div>
+              </Prop>
             </div>
-          </div>
-        ))}
-        <div className="row" style={{ justifyContent: 'flex-end' }}>
-          <button className="btn" onClick={() => C.addPanel(id, 'front')}>+ Panel</button>
-          <button className="btn" disabled={!leaf.extraPanels.length} onClick={() => C.removePanel(id)}>− Panel</button>
-          <button className="btn" disabled={!leaf.extraPanels.length} onClick={() => C.toggleUnfold(id)}>
-            {S().unfold[id] ? 'Fold in 3D' : 'Unfold in 3D'}
-          </button>
-        </div>
-      </Section>
+          ))}
+        </Section>
+      )}
 
-      <Section id="cutouts" title={<>Cut-outs <span className="muted">{leaf.cutouts?.length ? leaf.cutouts.length : 'none'}</span></>} defaultOpen={!!leaf.cutouts?.length}>
-        {(leaf.cutouts ?? []).map((c) => (
-          <div key={c.id} style={{ marginBottom: 6 }}>
-            <Prop label="Name">
-              <TextField value={c.label ?? ''} onChange={(v) => C.updateCutout(c.id, { label: v || undefined })} />
-            </Prop>
-            <Prop label="X · Y" title="Centre: X from the binding edge, Y from the spine centre (+ = down). Same numbers line up through every leaf.">
-              <div className="prop2 grow">
-                <NumberField value={c.xMm} unit="mm" min={-50} max={1000} onChange={(v, k) => C.updateCutout(c.id, { xMm: v }, k)} />
-                <NumberField value={c.yMm} unit="mm" min={-500} max={500} onChange={(v, k) => C.updateCutout(c.id, { yMm: v }, k)} />
-              </div>
-            </Prop>
-            <Prop label="Ø">
-              <div className="row grow">
-                <NumberField value={c.diameterMm} unit="mm" min={1} max={500} onChange={(v, k) => C.updateCutout(c.id, { diameterMm: v }, k)} />
-                <button className="btn" title="Drill the same circle through the next leaf" onClick={() => {
-                  const i = project.leaves.indexOf(leaf)
-                  const next = project.leaves[i + 1]
-                  if (next) C.addCutout([next.id], c.xMm, c.yMm, [c.diameterMm], c.label)
-                }}>+ Next leaf</button>
-                <button className="btn" title="Delete cut-out" onClick={() => C.deleteCutouts([c.id])}>✕</button>
-              </div>
-            </Prop>
-          </div>
-        ))}
-        <div className="row" style={{ justifyContent: 'flex-end' }}>
-          <button className="btn" onClick={() => C.addCutout([id], unfoldedWidth(leaf) / 2, -leaf.offsetYMm, [20])}>+ Cut-out</button>
-        </div>
-      </Section>
+      {has.tabs && (
+        <Section id="tabs" title={<>Tabs <span className="muted">{leaf.tabs!.length}</span></>} right={<button className="btn ghost" onClick={(e) => showMenu(e, tabMenu())}>+ Tab ▾</button>}>
+          {leaf.tabs!.map((t) => (
+            <div key={t.id} className="item-block">
+              <Prop label="Edge">
+                <Seg<TabEdge> value={t.edge} options={[{ value: 'fore', label: 'Fore' }, { value: 'top', label: 'Top' }, { value: 'bottom', label: 'Bottom' }]} onChange={(v) => C.updateTab(t.id, { edge: v })} />
+                <span className="spacer" />
+                <button className="btn ghost icon" title="Delete tab" onClick={() => C.deleteTab(t.id)}>×</button>
+              </Prop>
+              <Prop label="At · Length" title="Fore: centre from the spine centre (+ = down). Top / bottom: centre from the binding edge">
+                <div className="prop2 grow">
+                  <NumberField value={t.atMm} unit="mm" min={-500} max={1000} onChange={(v, k) => C.updateTab(t.id, { atMm: v }, k)} />
+                  <NumberField value={t.lengthMm} unit="mm" min={2} max={500} onChange={(v, k) => C.updateTab(t.id, { lengthMm: v }, k)} />
+                </div>
+              </Prop>
+              <Prop label="Depth · R" title="How far it stands out (the body is cut back by this much) · corner radius">
+                <div className="prop2 grow">
+                  <NumberField value={t.depthMm} unit="mm" min={1} max={100} onChange={(v, k) => C.updateTab(t.id, { depthMm: v }, k)} />
+                  <NumberField value={t.radiusMm ?? 0} unit="mm" min={0} max={20} onChange={(v, k) => C.updateTab(t.id, { radiusMm: v }, k)} />
+                </div>
+              </Prop>
+            </div>
+          ))}
+        </Section>
+      )}
 
-      <Section id="tabs" title={<>Tabs <span className="muted">{leaf.tabs?.length ? leaf.tabs.length : 'none'}</span></>} defaultOpen={!!leaf.tabs?.length}>
-        {(leaf.tabs ?? []).map((t) => (
-          <div key={t.id} style={{ marginBottom: 6 }}>
-            <Prop label="Edge">
-              <Seg<TabEdge> value={t.edge} options={[{ value: 'fore', label: 'Fore' }, { value: 'top', label: 'Top' }, { value: 'bottom', label: 'Bottom' }]} onChange={(v) => C.updateTab(t.id, { edge: v })} />
-              <button className="btn ghost icon" title="Delete tab" onClick={() => C.deleteTab(t.id)}>×</button>
-            </Prop>
-            <Prop label="At · Length" title="Fore: centre from the spine centre (+ = down). Top / bottom: centre from the binding edge">
-              <div className="prop2 grow">
-                <NumberField value={t.atMm} unit="mm" min={-500} max={1000} onChange={(v, k) => C.updateTab(t.id, { atMm: v }, k)} />
-                <NumberField value={t.lengthMm} unit="mm" min={2} max={500} onChange={(v, k) => C.updateTab(t.id, { lengthMm: v }, k)} />
-              </div>
-            </Prop>
-            <Prop label="Depth · R" title="How far it stands out (the body is cut back by this much) · corner radius">
-              <div className="prop2 grow">
-                <NumberField value={t.depthMm} unit="mm" min={1} max={100} onChange={(v, k) => C.updateTab(t.id, { depthMm: v }, k)} />
-                <NumberField value={t.radiusMm ?? 0} unit="mm" min={0} max={20} onChange={(v, k) => C.updateTab(t.id, { radiusMm: v }, k)} />
-              </div>
-            </Prop>
-          </div>
-        ))}
-        <div className="row" style={{ justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-          <button className="btn" onClick={() => C.addTab(id, { edge: 'fore' })}>+ Fore</button>
-          <button className="btn" onClick={() => C.addTab(id, { edge: 'top', atMm: leaf.widthMm / 2 })}>+ Top</button>
-          <button className="btn" title="One tab per leaf from here to the end, stepped down the fore edge" onClick={() => void R('stagger_tabs', { from: id, to: String(project.leaves.length), edge: 'fore', replace: true })}>Stagger to end</button>
-        </div>
-      </Section>
+      {has.diecut && (
+        <Section
+          id="diecut"
+          title={<>Die-cut <span className="muted">{[leaf.outline && 'outline', leaf.shapes?.length && `${leaf.shapes.length} window${leaf.shapes.length > 1 ? 's' : ''}`].filter(Boolean).join(' + ')}</span></>}
+          right={<button className="btn ghost" onClick={(e) => showMenu(e, dieMenu())}>+ Add ▾</button>}
+        >
+          {leaf.outline && (
+            <div className="item-block">
+              <Prop label="Outline">
+                <span className="grow path muted" title={leaf.outline.source}>{leaf.outline.source ?? 'SVG'} · {leaf.outline.points.length} pts</span>
+                <button className="btn ghost icon" title="Back to a rectangle" onClick={() => C.clearOutline(id)}>×</button>
+              </Prop>
+            </div>
+          )}
+          {(leaf.shapes ?? []).map((x) => (
+            <div key={x.id} className="item-block">
+              <Prop label="Window">
+                <TextField value={x.label ?? ''} placeholder="Window" onChange={(v) => C.updateShape(x.id, { label: v || undefined })} />
+                <button className="btn ghost icon" title="Delete window" onClick={() => C.deleteShape(x.id)}>×</button>
+              </Prop>
+              <Prop label="X · Y" title="Centre: X from the binding edge, Y from the spine centre (+ = down)">
+                <div className="prop2 grow">
+                  <NumberField value={x.xMm} unit="mm" min={-50} max={1000} onChange={(v, k) => C.updateShape(x.id, { xMm: v }, k)} />
+                  <NumberField value={x.yMm} unit="mm" min={-500} max={500} onChange={(v, k) => C.updateShape(x.id, { yMm: v }, k)} />
+                </div>
+              </Prop>
+              <Prop label="Scale · Rot">
+                <div className="prop2 grow">
+                  <NumberField value={x.scale} min={0.01} max={50} step={0.05} decimals={2} onChange={(v, k) => C.updateShape(x.id, { scale: v }, k)} />
+                  <NumberField value={x.rotationDeg} unit="°" min={-360} max={360} step={5} decimals={0} onChange={(v, k) => C.updateShape(x.id, { rotationDeg: v }, k)} />
+                </div>
+              </Prop>
+            </div>
+          ))}
+        </Section>
+      )}
 
-      <Section id="diecut" title={<>Die-cut <span className="muted">{leaf.outline ? 'outline' : ''}{leaf.outline && leaf.shapes?.length ? ' + ' : ''}{leaf.shapes?.length ? `${leaf.shapes.length} window${leaf.shapes.length > 1 ? 's' : ''}` : !leaf.outline ? 'none' : ''}</span></>} defaultOpen={!!(leaf.outline || leaf.shapes?.length)}>
-        {leaf.outline && (
-          <Prop label="Outline">
-            <span className="grow mono muted" title={leaf.outline.source}>{leaf.outline.source ?? 'SVG'} · {leaf.outline.points.length} pts</span>
-            <button className="btn ghost icon" title="Back to a rectangle" onClick={() => C.clearOutline(id)}>×</button>
-          </Prop>
-        )}
-        {(leaf.shapes ?? []).map((x) => (
-          <div key={x.id} style={{ marginBottom: 6 }}>
-            <Prop label="Window">
-              <TextField value={x.label ?? ''} onChange={(v) => C.updateShape(x.id, { label: v || undefined })} />
-              <button className="btn ghost icon" title="Delete window" onClick={() => C.deleteShape(x.id)}>×</button>
-            </Prop>
-            <Prop label="X · Y" title="Centre: X from the binding edge, Y from the spine centre (+ = down)">
-              <div className="prop2 grow">
-                <NumberField value={x.xMm} unit="mm" min={-50} max={1000} onChange={(v, k) => C.updateShape(x.id, { xMm: v }, k)} />
-                <NumberField value={x.yMm} unit="mm" min={-500} max={500} onChange={(v, k) => C.updateShape(x.id, { yMm: v }, k)} />
-              </div>
-            </Prop>
-            <Prop label="Scale · Rot">
-              <div className="prop2 grow">
-                <NumberField value={x.scale} min={0.01} max={50} step={0.05} decimals={2} onChange={(v, k) => C.updateShape(x.id, { scale: v }, k)} />
-                <NumberField value={x.rotationDeg} unit="°" min={-360} max={360} step={5} decimals={0} onChange={(v, k) => C.updateShape(x.id, { rotationDeg: v }, k)} />
-              </div>
-            </Prop>
-          </div>
-        ))}
-        <div className="row" style={{ justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-          <button className="btn" onClick={() => void R('add_svg_cut', { leaf: id }).catch(() => {})}>+ Window (SVG)</button>
-          <button className="btn" onClick={() => void R('set_outline', { leaf: id }).catch(() => {})}>Outline (SVG)…</button>
-        </div>
-      </Section>
-
-      <Section id="pockets" title={<>Pockets <span className="muted">{leaf.pockets?.length ? leaf.pockets.length : 'none'}</span></>} defaultOpen={!!leaf.pockets?.length}>
-        {(leaf.pockets ?? []).map((k) => (
-          <div key={k.id} className="row">
-            <span className="mono">{pocketLabel(project, k.id)}</span>
-            <span className="grow">{k.name}</span>
-            <span className="muted">{k.side} · open {k.open}</span>
-            <button className="btn ghost" onClick={() => S().select({ leafId: id, side: k.side, pocketId: k.id })}>Edit ›</button>
-          </div>
-        ))}
-        <div className="row" style={{ justifyContent: 'flex-end' }}>
-          <button className="btn" onClick={() => C.addPocket(id, { side: 'back' })}>+ On back</button>
-          <button className="btn" onClick={() => C.addPocket(id, { side: 'front' })}>+ On front</button>
-        </div>
-      </Section>
+      {has.pockets && (
+        <Section id="pockets" title={<>Pockets <span className="muted">{leaf.pockets!.length}</span></>} right={<button className="btn ghost" onClick={(e) => showMenu(e, pocketMenu())}>+ Pocket ▾</button>}>
+          {leaf.pockets!.map((k) => (
+            <div key={k.id} className="row" onContextMenu={(e) => showMenu(e, pocketItems(k.id))}>
+              <span className="mono">{pocketLabel(project, k.id)}</span>
+              <span className="grow">{k.name}</span>
+              <span className="muted">{k.side} · opens {k.open}</span>
+              <button className="btn ghost" onClick={() => S().select({ leafId: id, side: k.side, pocketId: k.id })}>Edit ›</button>
+            </div>
+          ))}
+        </Section>
+      )}
 
       <FaceSection leafId={id} side={side} />
+      <NotesSection leafId={id} side={side} />
+      <GuidesSection leafId={id} side={side} />
       <PageMoodSection leafId={id} side={side} />
     </>
   )
@@ -465,111 +521,108 @@ function FaceSection({ leafId, side }: { leafId: string; side: FaceSide }) {
   const info = rt?.info
   const m = materialOf(project, leaf)
   const kind = f.psd ? faceFileKind(f.psd) : null
+  const exp = expectedPx(project, leaf)
   return (
-    <Section
-      id="face"
-      title={<>Face <span className="muted mono">{faceLabel(project, leafId, side)}</span></>}
-      right={
-        <Seg<FaceSide>
-          value={side}
-          options={[
-            { value: 'front', label: 'Front' },
-            { value: 'back', label: 'Back' }
-          ]}
-          onChange={(v) => S().select({ leafId, side: v })}
+    <>
+      <Section
+        id="face"
+        title={<>Face <span className="muted mono">{faceLabel(project, leafId, side)}</span></>}
+        onMenu={(e) => showMenu(e, faceItems(leafId, side))}
+        right={
+          <Seg<FaceSide>
+            value={side}
+            options={[
+              { value: 'front', label: 'Front' },
+              { value: 'back', label: 'Back' }
+            ]}
+            onChange={(v) => S().select({ leafId, side: v })}
+          />
+        }
+      >
+        <StatusProp f={f} onChange={(v) => C.setStatus(leafId, side, v)} />
+        <FileProp
+          f={f}
+          busy={rt?.busy}
+          title="PSD, vector file (VectorCraft, Illustrator, SVG, PDF) or layout document (DesignCraft, InDesign)"
+          onReload={() => void C.refreshFace(leafId, side)}
+          menu={() => faceItems(leafId, side)}
         />
-      }
-    >
-      <Prop label="Status">
-        <Seg
-          value={f.status}
-          options={C.STATUSES.map((s) => ({ value: s.id, label: <StatusIcon s={s.id} />, title: s.label }))}
-          onChange={(v) => C.setStatus(leafId, side, v)}
-        />
-        <span className="muted">{C.STATUSES.find((s) => s.id === f.status)!.label}</span>
-      </Prop>
-      <Prop label="File" title="PSD, vector file (VectorCraft, Illustrator, SVG, PDF) or layout document (DesignCraft, InDesign)">
-        <span className="mono grow" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={f.psd ?? ''}>
-          {f.psd ?? '—'}
-        </span>
-      </Prop>
-      {kind && kind !== 'psd' && (
-        <Prop label={kind === 'vector' ? 'Artboard' : 'Page'} title={kind === 'vector' ? 'Which artboard of the file this face shows' : 'Which page of the layout document this face shows'}>
-          <NumberField value={(f.page ?? 0) + 1} min={1} max={Math.max(1, info?.pages ?? 1)} step={1} decimals={0} onChange={(v) => void C.setFacePage(leafId, side, Math.round(v) - 1)} />
-          <span className="muted">of {info?.pages ?? '?'}</span>
-        </Prop>
-      )}
-      <div className="row" style={{ justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-        <button className="btn primary" onClick={() => void C.openFace(leafId, side)}>
-          {openLabel(f, 'Create PSD')}
-        </button>
-        {kind !== 'vector' && (
-          <button className="btn" title="A new exact-size VectorCraft file for this face" onClick={() => void C.openFaceInVectorCraft(leafId, side)}>
-            VectorCraft
-          </button>
+        {kind && kind !== 'psd' && (
+          <Prop label={kind === 'vector' ? 'Artboard' : 'Page'} title={kind === 'vector' ? 'Which artboard of the file this face shows' : 'Which page of the layout document this face shows'}>
+            <NumberField value={(f.page ?? 0) + 1} min={1} max={Math.max(1, info?.pages ?? 1)} step={1} decimals={0} onChange={(v) => void C.setFacePage(leafId, side, Math.round(v) - 1)} />
+            <span className="muted" style={{ whiteSpace: 'nowrap' }}>of {info?.pages ?? '?'}</span>
+          </Prop>
         )}
-        <button className="btn" title="Use an existing PSD, vector file (AI, SVG, PDF) or layout document page (DesignCraft, IDML, InDesign)" onClick={() => void C.linkFaceFile(leafId, side)}>
-          Use file…
-        </button>
-        <button className="btn" disabled={!f.psd} onClick={() => void C.refreshFace(leafId, side)}>Reload</button>
-        <button className="btn" onClick={() => void C.revealFace(leafId, side)}>Reveal</button>
-      </div>
-      <Prop label="Source" title="Where the preview image comes from">
-        <Select<FaceSource>
-          value={f.source}
-          options={[
-            { value: 'auto', label: 'Auto' },
-            { value: 'layers', label: 'Composite layers (in app)' },
-            { value: 'composite', label: 'Embedded composite' },
-            { value: 'png', label: 'Sidecar PNG' }
-          ]}
-          onChange={(v) => {
-            C.editLeaf(leafId, (l) => void (l.faces[side].source = v))
-            if (f.psd) void C.refreshFace(leafId, side)
-          }}
-        />
-      </Prop>
-      {info && (
-        <div className="kv" style={{ marginTop: 4 }}>
-          {kind && kind !== 'psd' ? (
-            <>
-              <span>Format</span>
-              <span className="mono">{kind === 'vector' ? 'vector (VectorCraft)' : 'layout (DesignCraft)'}</span>
-            </>
-          ) : (
-            <>
-              <span>Pixels</span>
-              <span className="mono">{info.width} × {info.height}</span>
-              <span>Expected</span>
-              <span className="mono">{expectedPx(project, leaf).w} × {expectedPx(project, leaf).h} @{m.print.dpi}dpi</span>
-            </>
+        <Prop label="">
+          <button className="btn primary wide" onClick={() => void C.openFace(leafId, side)}>
+            {kind === 'layout' ? 'Open in DesignCraft' : openLabel(f, 'Create PSD & open')}
+          </button>
+          {!f.psd && (
+            <button className="btn" title="Use an existing PSD, vector file (AI, SVG, PDF) or layout document page (DesignCraft, IDML, InDesign)" onClick={() => void C.linkFaceFile(leafId, side)}>
+              Use file…
+            </button>
           )}
-          <span>Layers</span>
-          <span className="mono">{info.layerCount}{info.styledLayers ? ` · ${info.styledLayers} styled` : ''}{info.adjustmentLayers ? ` · ${info.adjustmentLayers} adj` : ''}</span>
-          <span>Composite</span>
-          <span className="mono">{info.hasComposite ? (info.compositeBlank ? 'present, blank' : 'present') : 'none'}</span>
-          <span>Using</span>
-          <span className="mono">{info.usedSource}</span>
-          <span>Finishes</span>
-          <span className="mono" title="Layers tagged #foil #spotuv #emboss #white #diecut (#cut cuts through)">
-            {[...(info.cutLayers ? ['cut'] : []), ...(info.finishes ?? [])].map((x) => '#' + x).join(' ') || '—'}
-          </span>
-          <span>Read</span>
-          <span className="mono">{new Date(info.readAt).toLocaleTimeString()}</span>
-          {info.warnings.map((w, i) => (
-            <span key={i} style={{ gridColumn: '1 / -1', textAlign: 'left', color: 'var(--ink)' }}>
-              ⚠ {w}
+        </Prop>
+        {info?.warnings.map((w, i) => (
+          <div key={i} className="warn">⚠ {w}</div>
+        ))}
+        {rt?.error && <div className="warn">⚠ {rt.error}</div>}
+      </Section>
+
+      <Section id="face-preview" title={<>Preview <span className="muted">{info ? info.usedSource : 'not read'}</span></>} defaultOpen={false}>
+        <Prop label="Source" title="Where the preview image comes from">
+          <Select<FaceSource>
+            value={f.source}
+            options={[
+              { value: 'auto', label: 'Auto' },
+              { value: 'layers', label: 'Composite layers (in app)' },
+              { value: 'composite', label: 'Embedded composite' },
+              { value: 'png', label: 'Sidecar PNG' }
+            ]}
+            onChange={(v) => {
+              C.editLeaf(leafId, (l) => void (l.faces[side].source = v))
+              if (f.psd) void C.refreshFace(leafId, side)
+            }}
+          />
+        </Prop>
+        {info && (
+          <div className="kv">
+            {kind && kind !== 'psd' ? (
+              <>
+                <span>Format</span>
+                <span className="mono">{kind === 'vector' ? 'vector (VectorCraft)' : 'layout (DesignCraft)'}</span>
+              </>
+            ) : (
+              <>
+                <span>Pixels</span>
+                <span className="mono">{info.width} × {info.height}</span>
+                <span>Expected</span>
+                <span className="mono">{exp.w} × {exp.h} @{m.print.dpi}dpi</span>
+              </>
+            )}
+            <span>Layers</span>
+            <span className="mono">{info.layerCount}{info.styledLayers ? ` · ${info.styledLayers} styled` : ''}{info.adjustmentLayers ? ` · ${info.adjustmentLayers} adj` : ''}</span>
+            <span>Composite</span>
+            <span className="mono">{info.hasComposite ? (info.compositeBlank ? 'present, blank' : 'present') : 'none'}</span>
+            <span>Finishes</span>
+            <span className="mono" title="Layers tagged #foil #spotuv #emboss #white #diecut (#cut cuts through)">
+              {[...(info.cutLayers ? ['cut'] : []), ...(info.finishes ?? [])].map((x) => '#' + x).join(' ') || '—'}
             </span>
-          ))}
-        </div>
-      )}
-      {rt?.error && <div style={{ color: 'var(--ink)' }}>⚠ {rt.error}</div>}
-      <div className="row" style={{ marginTop: 6 }}>
-        <span className="caps muted">Notes</span>
-        <span className="spacer" />
-        <span className="muted">Ctrl+click on the artboard to pin one</span>
-      </div>
-      {f.notes.length === 0 && <div className="muted">No notes.</div>}
+            <span>Read</span>
+            <span className="mono">{new Date(info.readAt).toLocaleTimeString()}</span>
+          </div>
+        )}
+      </Section>
+    </>
+  )
+}
+
+function NotesSection({ leafId, side }: { leafId: string; side: FaceSide }) {
+  const f = useStore((s) => s.project!.leaves.find((l) => l.id === leafId)!.faces[side])
+  const open = f.notes.filter((n) => !n.resolved).length
+  return (
+    <Section id="face-notes" title={<>Notes <span className="muted">{f.notes.length ? `${open} open${f.notes.length > open ? ` · ${f.notes.length - open} done` : ''}` : 'none'}</span></>} defaultOpen={f.notes.length > 0}>
+      {f.notes.length === 0 && <div className="muted">Ctrl+click on the artboard to pin a note.</div>}
       {f.notes.map((n, i) => (
         <div key={n.id} className="row" style={{ alignItems: 'flex-start', opacity: n.resolved ? 0.55 : 1 }}>
           <span className="mono" style={{ width: 16 }}>{n.resolved ? '✓' : i + 1}</span>
@@ -581,20 +634,33 @@ function FaceSection({ leafId, side }: { leafId: string; side: FaceSide }) {
           </button>
         </div>
       ))}
-      <div className="row" style={{ marginTop: 6 }}>
-        <span className="caps muted">Guides</span>
-        <span className="spacer" />
-        <button className="btn ghost" title="Add a vertical guide at the centre" onClick={() => C.addGuide(leafId, side, 'v', unfoldedWidth(leaf) / 2)}>+ X</button>
-        <button className="btn ghost" title="Add a horizontal guide at the centre" onClick={() => C.addGuide(leafId, side, 'h', leaf.heightMm / 2)}>+ Y</button>
-      </div>
-      {!(f.guides ?? []).length && <div className="muted">Drag from a ruler (Ctrl R) to add. Guides go into new PSD templates.</div>}
-      {(f.guides ?? []).map((g) => (
+    </Section>
+  )
+}
+
+function GuidesSection({ leafId, side }: { leafId: string; side: FaceSide }) {
+  const leaf = useStore((s) => s.project!.leaves.find((l) => l.id === leafId)!)
+  const guides = leaf.faces[side].guides ?? []
+  return (
+    <Section
+      id="face-guides"
+      title={<>Guides <span className="muted">{guides.length || 'none'}</span></>}
+      defaultOpen={guides.length > 0}
+      right={
+        <>
+          <button className="btn ghost" title="Add a vertical guide at the centre" onClick={() => C.addGuide(leafId, side, 'v', unfoldedWidth(leaf) / 2)}>+ X</button>
+          <button className="btn ghost" title="Add a horizontal guide at the centre" onClick={() => C.addGuide(leafId, side, 'h', leaf.heightMm / 2)}>+ Y</button>
+        </>
+      }
+    >
+      {!guides.length && <div className="muted">Drag from a ruler (Ctrl R) to add one. Guides go into new PSD templates.</div>}
+      {guides.map((g) => (
         <div key={g.id} className="row">
           <span className="mono" style={{ width: 16 }}>{g.axis === 'v' ? 'X' : 'Y'}</span>
           <div className="grow">
             <NumberField value={g.mm} unit="mm" step={1} onChange={(v, k) => C.moveGuide(leafId, side, g.id, v, k)} />
           </div>
-          <button className="btn ghost icon" title="Mirror to other side" onClick={() => C.mirrorGuide(leafId, side, g.id)}>⇋</button>
+          <button className="btn ghost icon" title="Mirror to the other side" onClick={() => C.mirrorGuide(leafId, side, g.id)}>⇋</button>
           <button className="btn ghost icon" title="Delete guide" onClick={() => C.deleteGuide(leafId, side, g.id)}>×</button>
         </div>
       ))}
@@ -618,8 +684,9 @@ function MaterialTab() {
     }, k)
   return (
     <>
-      <Section id="mat" title={<><MatDot m={m} /> {m.name}</>} right={<span className="muted">{used} leaves</span>}>
-        <Prop label="Material">
+      <Section id="mat" title="Material" right={<span className="muted">{used ? `on ${used} leaf${used > 1 ? 's' : ''}` : 'unused'}</span>}>
+        <Prop label="Editing">
+          <MatDot m={m} />
           <Select value={m.id} options={project.materials.map((x) => ({ value: x.id, label: x.name }))} onChange={(v) => S().set('materialId', v)} />
         </Prop>
         <Prop label="Name">
@@ -676,11 +743,11 @@ function MaterialTab() {
         <Prop label="Notes">
           <TextField multiline rows={3} value={m.print.notes} onChange={(v) => ed((x) => void (x.print.notes = v))} />
         </Prop>
-        <div className="muted" style={{ lineHeight: 1.4 }}>Resolution and bleed apply to PSD templates created after the change.</div>
+        <div className="muted hint">Resolution and bleed apply to PSD templates created after the change.</div>
       </Section>
-      <div className="row" style={{ padding: 8, justifyContent: 'flex-end' }}>
+      <div className="panel-foot">
         <button className="btn" onClick={() => C.addMaterial(m)}>Duplicate</button>
-        <button className="btn" disabled={used > 0} title={used ? 'In use' : ''} onClick={() => C.deleteMaterial(m.id)}>Delete</button>
+        <button className="btn" disabled={used > 0} title={used ? 'In use: move its leaves to another material first' : ''} onClick={() => C.deleteMaterial(m.id)}>Delete</button>
       </div>
     </>
   )
@@ -688,7 +755,7 @@ function MaterialTab() {
 
 // ------------------------------------------------------------------ binding
 
-function BindingTab() {
+function BindingSections() {
   const project = useStore((s) => s.project)!
   const b = project.binding
   const ed = (fn: (x: typeof b) => void, k?: string) => C.edit((p) => fn(p.binding), k)
@@ -696,7 +763,7 @@ function BindingTab() {
   const cap = b.innerDiameterMm * 0.85
   return (
     <>
-      <Section id="rings" title="Metal rings">
+      <Section id="rings" title={<>Binding <span className="muted">metal rings</span></>}>
         <Prop label="Preset">
           <Select
             value="—"
@@ -732,7 +799,7 @@ function BindingTab() {
         </Prop>
       </Section>
       <Section id="ring-pos" title={<>Ring positions <span className="muted">{b.positionsMm.length}</span></>}>
-        <div className="muted">mm from the spine centre, + is down</div>
+        <div className="muted hint">Millimetres from the spine centre, + is down.</div>
         {b.positionsMm.map((p, i) => (
           <Prop key={i} label={`Ring ${i + 1}`}>
             <NumberField value={p} unit="mm" min={-400} max={400} step={0.5} onChange={(v, k) => ed((x) => void (x.positionsMm[i] = v), k)} />
@@ -791,7 +858,7 @@ function BindingTab() {
 
 // ------------------------------------------------------------------ project
 
-function ProjectTab() {
+function BookletTab() {
   const project = useStore((s) => s.project)!
   const dir = useStore((s) => s.dir)!
   const counts = C.STATUSES.map((s) => ({ ...s, n: project.leaves.reduce((a, l) => a + (l.faces.front.status === s.id ? 1 : 0) + (l.faces.back.status === s.id ? 1 : 0), 0) }))
@@ -802,27 +869,27 @@ function ProjectTab() {
           <TextField value={project.name} onChange={(v) => C.edit((p) => void (p.name = v))} />
         </Prop>
         <Prop label="Folder">
-          <span className="mono grow" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={dir}>
-            {dir}
-          </span>
-          <button className="btn" onClick={() => void api.editor.reveal(dir, 'booklet.json')}>Reveal</button>
+          <span className="grow path" title={dir}>{dir}</span>
+          <button className="btn ghost" onClick={() => void api.editor.reveal(dir, 'booklet.json')}>Reveal</button>
         </Prop>
-        <div className="kv">
-          {counts.flatMap((c) => [
-            <span key={c.id + 'k'}><StatusIcon s={c.id} size={10} /> {c.label}</span>,
-            <span key={c.id + 'v'} className="mono">{c.n}</span>
-          ])}
-        </div>
+        <Prop label="Faces" title={counts.map((c) => `${c.label}: ${c.n}`).join(' · ')}>
+          <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
+            {counts.map((c) => (
+              <span key={c.id} title={c.label} className="row" style={{ gap: 3 }}>
+                <StatusIcon s={c.id} size={10} />
+                <span className="mono">{c.n}</span>
+              </span>
+            ))}
+          </div>
+        </Prop>
       </Section>
-      <Section id="proj-notes" title="Project notes">
+      <BindingSections />
+      <Section id="proj-notes" title="Project notes" defaultOpen={!!project.notes}>
         <TextField multiline rows={8} value={project.notes} placeholder="Concept, references, deadlines, printer contacts…" onChange={(v) => C.edit((p) => void (p.notes = v))} />
       </Section>
-      <Section id="settings" title="Settings (this machine)">
-        <div className="row">
-          <span className="muted grow">Editor command, your name, MCP server</span>
-          <button className="btn" onClick={() => S().set('modal', 'prefs')}>Preferences…</button>
-        </div>
-      </Section>
+      <div className="panel-foot">
+        <button className="btn" title="Editor command, your name, MCP server (this machine)" onClick={() => S().set('modal', 'prefs')}>Preferences…</button>
+      </div>
     </>
   )
 }

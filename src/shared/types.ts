@@ -202,6 +202,11 @@ export interface Project {
   moodboard?: Moodboard
   /** CDs: label print, physical zones, and the leaf (pocket page) that holds each one. */
   discs?: Disc[]
+  /**
+   * The booklet's DesignCraft document (project-relative): a final-draft view with every face's art placed in it.
+   * Faces keep their own PSD / vector file; only link_layout makes faces show its pages.
+   */
+  layoutDoc?: string
 }
 
 export type DiscFinish = 'silver' | 'gold' | 'black'

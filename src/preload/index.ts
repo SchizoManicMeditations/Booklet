@@ -88,6 +88,22 @@ const api: BookletApi = {
       return () => ipcRenderer.removeListener('mcp:call', h)
     }
   },
+  collab: {
+    status: () => inv('collab:status'),
+    host: (dir, project, opts) => inv('collab:host', dir, project, opts ?? {}),
+    join: (code, opts) => inv('collab:join', code, opts ?? {}),
+    place: (project, parentDir) => inv('collab:place', project, parentDir),
+    attach: (dir) => inv('collab:attach', dir),
+    op: (cseq, ops) => ipcRenderer.send('collab:op', cseq, ops),
+    presence: (p) => ipcRenderer.send('collab:presence', p),
+    pull: (rel, hash, size) => inv('collab:pull', rel, hash, size),
+    leave: () => inv('collab:leave'),
+    onEvent(cb) {
+      const h = (_: unknown, e: import('@shared/types').CollabEvent) => cb(e)
+      ipcRenderer.on('collab:event', h)
+      return () => ipcRenderer.removeListener('collab:event', h)
+    }
+  },
   onFaceFileChanged(cb) {
     const h = (_: unknown, rel: string) => cb(rel)
     ipcRenderer.on('face-file-changed', h)

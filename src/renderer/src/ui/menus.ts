@@ -10,6 +10,7 @@ import { api, S } from '../store/store'
 import { V } from '../store/view'
 import type { MenuItem } from './ContextMenu'
 import { askText, openCompare } from './VersionsPanel'
+import * as T from '../store/collab'
 
 // Top-bar menus run registry commands (store/registry.ts), the same ones the MCP server exposes.
 // Context menus below reuse most of them.
@@ -587,6 +588,22 @@ export function fileItems(): MenuItem[] {
         { label: 'Send Whole Booklet…', action: () => void R('send_pack', { full: true }) },
         { label: 'Import Pack…', action: () => void R('import_pack', {}) }
       ]
+    },
+    {
+      label: 'Live Session',
+      submenu: (() => {
+        const st = T.useCollab.getState().status
+        const live = st.state === 'live' || st.state === 'reconnecting' || st.state === 'connecting'
+        return [
+          { label: 'Start Session', disabled: !s.project || live, action: () => void R('start_session', {}) },
+          { label: 'Join Session…', disabled: live, action: () => void (s.project ? R('show_inspector', { tab: 'team' }) : askText('Session code').then((c) => c && void R('join_session', { code: c }))) },
+          { label: 'Copy Session Code', disabled: !st.code || !live, action: () => void navigator.clipboard.writeText(st.code ?? '') },
+          { label: 'Pull All Files', disabled: !live || !T.pullable().length, action: () => void R('pull_file', { all: true }) },
+          { label: 'Show Team', disabled: !s.project, action: () => void R('show_inspector', { tab: 'team' }) },
+          { sep: true },
+          { label: st.role === 'host' ? 'End Session' : 'Leave Session', disabled: !live, action: () => void R('leave_session') }
+        ] as MenuItem[]
+      })()
     },
     { label: 'Open Booklet from Pack…', action: () => void R('open_pack', {}) },
     { label: 'Project Info…', disabled: !s.project, action: () => void R('show_inspector', { tab: 'project' }) },

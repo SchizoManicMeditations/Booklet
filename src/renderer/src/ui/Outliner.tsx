@@ -13,6 +13,7 @@ const fileTag = (rel: string, page?: number) => {
   return k === 'vector' ? (page ? `vec ${page + 1}` : 'vec') : k === 'layout' ? `p${(page ?? 0) + 1}` : 'psd'
 }
 import { StatusIcon } from './StatusIcon'
+import { LeafPeers } from './TeamPanel'
 
 export function MatDot({ m }: { m: Material }) {
   return (
@@ -126,6 +127,7 @@ export function Outliner() {
                 ) : (
                   <span className="name grow">{l.name}</span>
                 )}
+                <LeafPeers leafId={l.id} />
                 {l.extraPanels.length > 0 && <span className="tag" title="Foldout panels">⟷{l.extraPanels.length + 1}</span>}
                 {!l.punched && <span className="tag" title="Not punched (loose)">○</span>}
                 {(l.outline || l.shapes?.length) && <span className="tag" title="Die-cut from SVG">✂</span>}

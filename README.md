@@ -115,6 +115,22 @@ Everything is in the **Versions** tab (right panel) and **File → Versions**.
   into what you're working on.
 - Put your name in **Versions → Your name** (or Preferences) so versions show who made them.
 
+## Live sessions (Team tab)
+Work on one booklet together, live, without a server. **File → Live Session** or the **Team** tab.
+- **Host:** open the booklet, *Start session*, send people the code (like `7K2Q-M9XD-…`). People find you by code over
+  the internet (peer-to-peer, end-to-end encrypted). With *Also accept direct connections* on, people on the same network
+  or on Tailscale can also connect straight to an address the Team tab shows (`ip:47800`).
+- **Join:** type the code on the start screen (a booklet folder is made for you), or in the Team tab with your copy of
+  the same booklet open (it's saved as a version first, then follows the host). Add the direct address if the code alone
+  can't get through (some phone hotspots and strict networks block peer-to-peer).
+- **Live:** notes, the moodboard, page order, leaf sizes, materials, binding, statuses: everything in booklet.json.
+  Edits to different things merge; the last edit to the same field wins. Undo takes back only your own edits.
+- **Files are not pushed.** When someone saves a PSD or other face file, the activity log says
+  "Mia saved faces/03-front.psd", with **Pull**. Pull when you want their copy (yours goes to `.booklet/replaced/`).
+  Moodboard images pull automatically (switch it off in the Team tab).
+- The host ending the session ends it for everyone; everybody keeps the booklet as it was.
+- Put your name in the Team tab so people know who did what.
+
 ## Installers
 `npm run dist` builds `dist/Booklet-Builder-<version>.AppImage`, `.tar.gz` (Linux) and `-windows.zip`.
 - Linux: AppImages need FUSE (`fuse2`). Without it, run with `APPIMAGE_EXTRACT_AND_RUN=1` or use the tar.gz

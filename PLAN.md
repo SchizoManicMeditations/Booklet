@@ -159,8 +159,12 @@ and take the parts you like.
       `compare_versions`, `take_from`, `send_pack`, `import_pack`, `open_pack`
 - [x] **Installers**: `npm run dist` → Linux AppImage + tar.gz, Windows zip (`dist/`). `.bkpack` file association
       (AppImage / installer). Windows installer (NSIS) needs Wine on the build machine; the zip doesn't
-- Live collaboration (Yjs over a server or Tailscale): parked until there is a machine to host it; packs can later travel
-  over a direct peer connection without changing the history format
+- [x] **Live sessions** (v0.4, no server): one person hosts, others join by code (Hyperswarm peer-to-peer) or at a
+      direct address (LAN / Tailscale). booklet.json syncs live as path ops keyed by id (notes, moodboard, page order,
+      settings); undo stays per person. PSDs and other files are only announced in the Team tab's activity log
+      ("X saved faces/…psd") and pulled on request; moodboard images auto-pull. Presence: who is on which page.
+      MCP: `session_status`, `start_session`, `join_session`, `leave_session`, `pull_file`
+- Live sessions later: host hand-off when the host leaves; per-character merging for long text fields
 - Clipboard history and reusable components (master faces, booklet templates)
 - MCP: `export_print` once print export exists; MCP resources for booklet.json / previews
 - Print export per material: group faces by material, impose onto sheets, crop marks,

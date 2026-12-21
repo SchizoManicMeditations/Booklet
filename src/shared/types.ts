@@ -471,3 +471,67 @@ export interface CraftStatus {
   vectorcraft: { found: boolean; via: string }
   designcraft: { found: boolean; via: string }
 }
+
+// ---------------------------------------------------------------- live session (main/collab.ts, store/collab.ts)
+
+export interface CollabPeer {
+  id: string
+  name: string
+  color: string
+  host?: boolean
+}
+
+/** Where a teammate is looking (sent whenever their selection or view changes). */
+export interface CollabPresence {
+  leafId: string | null
+  side: FaceSide | null
+  view: string
+  /** moodboard items they have selected */
+  mood?: string[]
+}
+
+export interface CollabStatus {
+  state: 'off' | 'connecting' | 'live' | 'reconnecting' | 'ended'
+  role: 'host' | 'guest' | null
+  /** room code (share it to let people in) */
+  code: string | null
+  /** direct addresses the host listens on (same network / Tailscale), "ip:port" */
+  addresses: string[]
+  me: CollabPeer | null
+  peers: CollabPeer[]
+  message?: string
+}
+
+/** A file someone saved, added or deleted during the session (or that differed when you joined). */
+export interface CollabFile {
+  path: string
+  /** sha256 of the new content; null = deleted */
+  hash: string | null
+  size: number
+  by: string
+  from: string
+  at: number
+  /** your copy already matches */
+  same?: boolean
+  /** your own save */
+  mine?: boolean
+  /** found when joining: the host's copy differs from yours */
+  initial?: boolean
+}
+
+export interface CollabWelcome {
+  me: CollabPeer
+  peers: CollabPeer[]
+  project: Project
+  presence: Record<string, CollabPresence>
+}
+
+/** main → renderer */
+export type CollabEvent =
+  | { t: 'status'; status: CollabStatus }
+  | { t: 'op'; from: string; cseq: number; ops: import('./patch').Op[] }
+  | { t: 'presence'; id: string; p: CollabPresence | null }
+  | { t: 'file'; file: CollabFile }
+  | { t: 'progress'; path: string; got: number; total: number }
+  | { t: 'rewelcome'; welcome: CollabWelcome }
+  | { t: 'log'; text: string; by?: string }

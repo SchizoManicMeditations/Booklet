@@ -168,11 +168,13 @@ select.field { padding: 0 4px; }
 
 /* ---------- inspector ---------- */
 .tabs { display: flex; height: 26px; flex: none; background: var(--head); border-bottom: 1px solid var(--line); }
-.tabs button { flex: 1; border: 0; background: transparent; cursor: default; color: var(--ink-2); border-right: 1px solid var(--line); font-size: 10.5px; position: relative; }
+.tabs button { flex: 1; border: 0; background: transparent; cursor: default; color: var(--ink-2); border-right: 1px solid var(--line); font-size: 10.5px; position: relative; min-width: 0; padding: 0 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tabs button:last-child { border-right: 0; }
 .tabs button:hover { background: var(--panel-hi); }
 .tabs button.on { background: var(--panel); color: var(--ink); font-weight: 600; }
 .tabs button .badge { position: absolute; top: 3px; right: 4px; font-size: 8.5px; font-family: var(--mono); background: var(--sel); color: var(--sel-ink); border-radius: 6px; padding: 0 3px; line-height: 12px; }
+.tabs button .live-dot { position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 3px; background: #2fae62; }
+.statusbar .badge { font-size: 8.5px; font-family: var(--mono); background: var(--sel); color: var(--sel-ink); border-radius: 6px; padding: 0 4px; line-height: 12px; }
 
 .section { border-bottom: 1px solid var(--line); }
 .section-head { height: 24px; display: flex; align-items: center; gap: 6px; padding: 0 8px; cursor: default; font-weight: 600; }

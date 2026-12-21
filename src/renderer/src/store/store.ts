@@ -15,7 +15,7 @@ export type { Arrange } from '../model/layout2d'
 import type { Arrange } from '../model/layout2d'
 export type Modal = null | 'prefs' | 'tools' | 'keys' | 'compare'
 export type CameraCmd = 'fit' | 'selection' | 'real' | 'in' | 'out'
-export type InspectorTab = 'item' | 'material' | 'binding' | 'project' | 'checks' | 'versions'
+export type InspectorTab = 'item' | 'material' | 'binding' | 'project' | 'checks' | 'versions' | 'team'
 
 export interface FaceRuntime {
   rev: number

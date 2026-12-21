@@ -6,10 +6,11 @@ import * as path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { watch, type FSWatcher } from 'chokidar'
 import { faceFileKind, newProject } from '@shared/defaults'
-import type { AppSettings, CraftRender, FileStat, McpStatus, MoodInboxEntry, Project, ProjectOpenResult, PsdInfo, ToolResult, ToolSpec } from '@shared/types'
+import type { AppSettings, CollabEvent, CollabPresence, CollabStatus, CraftRender, FileStat, McpStatus, MoodInboxEntry, Project, ProjectOpenResult, PsdInfo, ToolResult, ToolSpec } from '@shared/types'
 import { convertLayout, craftStatus, createLayout, createVector, openInApp, placeArt, renderCraft, setCraftCommands, type LayoutPageSpec } from './crafts'
 import { McpServer } from './mcp'
 import { checkForUpdates } from './updater'
+import { CollabSession } from './collab'
 import { VersionStore } from './versions'
 
 const PROJECT_FILE = 'booklet.json'
@@ -29,6 +30,7 @@ protocol.registerSchemesAsPrivileged([
 
 let win: BrowserWindow | null = null
 let watcher: FSWatcher | null = null
+let collab: CollabSession | null = null
 /** Directories the renderer has opened; file IPC is only allowed inside these. */
 const openDirs = new Set<string>()
 
@@ -521,6 +523,59 @@ function registerIpc() {
     return readProject(dir)
   })
 
+  // ---------- live session (see collab.ts) ----------
+  const emitCollab = (e: CollabEvent) => win?.webContents.send('collab:event', e)
+  const offStatus = (): CollabStatus => ({ state: 'off', role: null, code: null, addresses: [], me: null, peers: [] })
+  ipcMain.handle('collab:status', () => collab?.statusObj() ?? offStatus())
+  ipcMain.handle('collab:host', async (_e, dir: string, project: Project, opts: { direct?: boolean; port?: number }) => {
+    inside(dir, '.')
+    await collab?.leave()
+    collab = await CollabSession.host(dir, project, settings.author, emitCollab, opts)
+    return collab.statusObj()
+  })
+  ipcMain.handle('collab:join', async (_e, code: string, opts: { address?: string; bookletId?: number | null }) => {
+    await collab?.leave()
+    collab = null
+    const { session, welcome } = await CollabSession.join(code, settings.author, emitCollab, opts)
+    collab = session
+    return welcome
+  })
+  // a guest with no copy yet: make the booklet folder from the host's booklet.json (or reuse a copy of the same booklet)
+  ipcMain.handle('collab:place', async (_e, project: Project, parentDir?: string) => {
+    let parent = parentDir ? path.resolve(parentDir.replace(/^~(?=$|[\\/])/, app.getPath('home'))) : null
+    if (!parent) {
+      const r = await dialog.showOpenDialog(win!, { title: `Where should "${project.name}" go? (a folder is made inside)`, properties: ['openDirectory', 'createDirectory'] })
+      if (r.canceled || !r.filePaths[0]) return null
+      parent = r.filePaths[0]
+    }
+    const safe = project.name.trim().replace(/[\\/:*?"<>|]+/g, '-') || 'Booklet'
+    let dir = path.join(parent, safe)
+    if (existsSync(path.join(dir, PROJECT_FILE))) {
+      let same = false
+      try {
+        same = JSON.parse(await fs.readFile(path.join(dir, PROJECT_FILE), 'utf8')).createdAt === project.createdAt
+      } catch {
+        /* unreadable: treat as different */
+      }
+      if (!same) for (let n = 2; existsSync(path.join(dir, PROJECT_FILE)); n++) dir = path.join(parent, `${safe} ${n}`)
+    }
+    await fs.mkdir(path.join(dir, 'faces'), { recursive: true })
+    await writeAtomic(path.join(dir, PROJECT_FILE), JSON.stringify(project, null, 2))
+    return readProject(dir)
+  })
+  ipcMain.handle('collab:attach', async (_e, dir: string) => collab?.attach(inside(dir, '.') && dir))
+  ipcMain.on('collab:op', (_e, cseq: number, ops) => collab?.sendOp(cseq, ops))
+  ipcMain.on('collab:presence', (_e, p: CollabPresence) => collab?.sendPresence(p))
+  ipcMain.handle('collab:pull', async (_e, rel: string, hash: string | null, size?: number) => {
+    if (!collab) throw new Error('Not in a session')
+    await collab.pull(rel, hash, size)
+  })
+  ipcMain.handle('collab:leave', async () => {
+    await collab?.leave()
+    collab = null
+    emitCollab({ t: 'status', status: offStatus() })
+  })
+
   ipcMain.handle('dialog:confirm', async (_e, message: string, detail?: string, ok = 'OK') => {
     const r = await dialog.showMessageBox(win!, { type: 'question', message, detail, buttons: [ok, 'Cancel'], defaultId: 0, cancelId: 1 })
     return r.response === 0
@@ -768,6 +823,7 @@ app.on('will-quit', () => {
 
 app.on('window-all-closed', () => {
   void watcher?.close()
+  void collab?.leave()
   void mcp.stop()
   if (process.platform !== 'darwin') app.quit()
 })

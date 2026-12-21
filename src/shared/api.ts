@@ -1,4 +1,4 @@
-import type { AppSettings, BranchInfo, CraftRender, CraftStatus, CommitInfo, FileStat, McpStatus, MoodInboxEntry, PackSummary, Project, ProjectOpenResult, PsdInfo, ToolResult, ToolSpec, VersionStatus } from './types'
+import type { AppSettings, BranchInfo, CollabEvent, CollabPresence, CollabStatus, CollabWelcome, CraftRender, CraftStatus, CommitInfo, FileStat, McpStatus, MoodInboxEntry, PackSummary, Project, ProjectOpenResult, PsdInfo, ToolResult, ToolSpec, VersionStatus } from './types'
 
 /** The API exposed on window.api by the preload script. */
 export interface BookletApi {
@@ -102,6 +102,24 @@ export interface BookletApi {
     register(tools: ToolSpec[]): void
     /** Handle tool calls coming from the MCP server. */
     onCall(cb: (name: string, args: Record<string, unknown>) => Promise<ToolResult>): () => void
+  }
+  /** Live session (main/collab.ts). */
+  collab: {
+    status(): Promise<CollabStatus>
+    /** Start a session for the open booklet; direct = also listen on a port for same-network / Tailscale joins. */
+    host(dir: string, project: Project, opts?: { direct?: boolean; port?: number }): Promise<CollabStatus>
+    /** Join by code (found through the DHT), or at address "ip[:port]". bookletId = createdAt of the open booklet. */
+    join(code: string, opts?: { address?: string; bookletId?: number | null }): Promise<CollabWelcome>
+    /** Make a booklet folder for the host's booklet (dialog unless parentDir). null = cancelled. */
+    place(project: Project, parentDir?: string): Promise<ProjectOpenResult | null>
+    /** The session's booklet is open in this folder: watch it, list files that differ from the host's. */
+    attach(dir: string): Promise<void>
+    op(cseq: number, ops: import('./patch').Op[]): void
+    presence(p: CollabPresence): void
+    /** Fetch a file someone announced (hash null = they deleted it). */
+    pull(rel: string, hash: string | null, size?: number): Promise<void>
+    leave(): Promise<void>
+    onEvent(cb: (e: CollabEvent) => void): () => void
   }
   onFaceFileChanged(cb: (rel: string) => void): () => void
   /** A .bkpack was double-clicked (or passed on the command line). */

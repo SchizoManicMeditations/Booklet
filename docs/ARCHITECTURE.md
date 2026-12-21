@@ -138,6 +138,24 @@ The document is small JSON, so history is a stack of snapshots (max 200). Contin
   `.<id>.result.json`, which the bridge reports back to the button. `userData/inbox/.app.json` (pid, exe, open project)
   tells the bridge whether the app is running and where images go. The renderer sets it with `mood:target`.
 
+## Live sessions (`src/main/collab.ts`, `store/collab.ts`, `ui/TeamPanel.tsx`, `shared/patch.ts`)
+- Star topology, no server: the host's app orders every edit. Guests connect through Hyperswarm (topic = sha256 of the
+  code; hole-punched, Noise-encrypted) or plain TCP to `ip:port` (`DIRECT_PORT` 47800). One JSON message per line.
+  Handshake: challenge (nonce) → hello (HMAC of the code over the nonce, protocol version, the guest's booklet
+  `createdAt` or null) → welcome (booklet, peers, presence, the host's file manifest).
+- booklet.json: the renderer diffs every change of `project` (`shared/patch.ts`: arrays of objects with unique `id`s are
+  keyed by id; others are replaced whole) and sends the ops with a counter. Host main applies them to its copy, then
+  sends them to everyone, back to the author too as the ack. Each renderer keeps `confirmed` + `pending`; others' ops
+  give confirmed + theirs + pending, and are applied to the undo stacks as well, so undo only reverts your own edits.
+  Ops whose target is gone are skipped; `ord` keeps elements it didn't know about next to their old neighbour.
+- Files (`faces/**`, `moodboard/**` except CONTEXT.md) are watched while in a session: saves are announced with their
+  sha256, never pushed. A pull asks the host, which sends its copy (or a matching object from `.versions`) or forwards to
+  whoever announced that hash. Chunks are 256 KB base64. The whole file is hash-checked, the old copy goes to
+  `.booklet/replaced/<stamp>/`, and the write is remembered so the watcher doesn't announce it back.
+- Presence (selection, view, moodboard selection) is relayed by the host and never stored.
+- Guests reconnect by themselves (DHT lookups every 4 s / TCP retry every 3 s). The host re-welcomes them, and they
+  re-send pending ops (all ops are idempotent).
+
 ## Versions (`src/main/versions.ts`, `store/versions.ts`, `ui/VersionsPanel.tsx`)
 - Tracked: `booklet.json`, `faces/**`, `moodboard/**`. Caches (`.booklet/`) are rebuilt, never versioned.
 - A version stores a tree of content hashes; saving hashes the folder (cached by size + mtime) and stores new contents.

@@ -1,6 +1,6 @@
 {
   "name": "booklet-builder",
-  "version": "0.3.5",
+  "version": "0.4.0",
   "private": true,
   "description": "Physical booklet / CD-package layout builder with PSD round-trip and 3D preview",
   "main": "out/main/index.js",
@@ -33,6 +33,7 @@
     "ag-psd": "^34.2.8",
     "chokidar": "^6.0.1",
     "electron-updater": "^6.8.11",
+    "hyperswarm": "^4.17.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "three": "^0.187.0",
@@ -96,7 +97,8 @@
         "repo": "Booklet",
         "releaseType": "release"
       }
-    ]
+    ],
+    "npmRebuild": false
   },
   "desktopName": "booklet-builder.desktop"
 }

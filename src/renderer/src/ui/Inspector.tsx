@@ -12,6 +12,8 @@ import { StatusIcon } from './StatusIcon'
 import { openLabel } from './menus'
 import { MoodTab, PageMoodSection } from './MoodInspector'
 import { VersionsTab } from './VersionsPanel'
+import { TeamTab } from './TeamPanel'
+import { useCollab } from '../store/collab'
 
 export function Inspector() {
   const tab = useStore((s) => s.tab)
@@ -26,8 +28,11 @@ export function Inspector() {
     ['binding', 'Binding'],
     ['project', 'Project'],
     ['checks', 'Checks'],
-    ['versions', 'Versions']
+    ['versions', 'Versions'],
+    ['team', 'Team']
   ]
+  const live = useCollab((s) => s.status.state === 'live' || s.status.state === 'reconnecting')
+  const waiting = useCollab((s) => s.log.filter((l) => l.file && l.state === 'new').length)
   return (
     <div className="panel right" style={{ flex: 1 }}>
       <div className="tabs">
@@ -35,6 +40,7 @@ export function Inspector() {
           <button key={id} className={tab === id ? 'on' : ''} onClick={() => S().set('tab', id)}>
             {label}
             {id === 'checks' && errs > 0 && <span className="badge">{errs}</span>}
+            {id === 'team' && live && (waiting > 0 ? <span className="badge">{waiting}</span> : <span className="live-dot" />)}
           </button>
         ))}
       </div>
@@ -45,6 +51,7 @@ export function Inspector() {
         {tab === 'project' && <ProjectTab />}
         {tab === 'checks' && <ChecksTab issues={issues} />}
         {tab === 'versions' && <VersionsTab />}
+        {tab === 'team' && <TeamTab />}
       </div>
     </div>
   )

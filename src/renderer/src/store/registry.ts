@@ -12,6 +12,7 @@ import { api, previewUrl, S, useStore, type InspectorTab, type Layout2D, type Vi
 import { V, type Overlays, type Tool, type Units } from './view'
 import * as M from './moodboard'
 import * as Vn from './versions'
+import * as T from './collab'
 
 // ---------------------------------------------------------------- schema helpers
 type Schema = Record<string, unknown>
@@ -30,7 +31,7 @@ const STATUS_IDS = C.STATUSES.map((s) => s.id)
 const OVERLAY_KEYS = ['extras', 'artwork', 'bleed', 'trim', 'safe', 'holes', 'ring', 'folds', 'spine', 'labels', 'notes', 'guides', 'grid', 'rulers'] as const
 const FOLDOUTS: Record<string, FoldDir[]> = { gatefold: ['front'], roll: ['front', 'front'], accordion: ['front', 'back', 'front'] }
 
-export type Group = 'Query' | 'File' | 'Edit' | 'Add' | 'Leaf' | 'Face' | 'Notes & guides' | 'Material' | 'Binding' | 'Moodboard' | 'View' | 'Versions'
+export type Group = 'Query' | 'File' | 'Edit' | 'Add' | 'Leaf' | 'Face' | 'Notes & guides' | 'Material' | 'Binding' | 'Moodboard' | 'View' | 'Versions' | 'Team'
 
 export interface Command {
   name: string
@@ -1987,9 +1988,9 @@ const CMDS: Command[] = [
     title: 'Show inspector tab',
     group: 'View',
     description: 'Switch the right-hand inspector tab.',
-    params: { tab: oneOf(['item', 'material', 'binding', 'project', 'checks', 'versions'], 'Tab.') },
+    params: { tab: oneOf(['item', 'material', 'binding', 'project', 'checks', 'versions', 'team'], 'Tab.') },
     required: ['tab'],
-    run: (a) => S().set('tab', asEnum<InspectorTab>(a, 'tab', ['item', 'material', 'binding', 'project', 'checks', 'versions'])!)
+    run: (a) => S().set('tab', asEnum<InspectorTab>(a, 'tab', ['item', 'material', 'binding', 'project', 'checks', 'versions', 'team'])!)
   },
 
   // ---------------- versions
@@ -2132,6 +2133,77 @@ const CMDS: Command[] = [
     description: 'Start from a full .bkpack someone sent: makes a new booklet folder (in parent_dir, default: a folder dialog) and opens it.',
     params: { path: str('The .bkpack file.'), parent_dir: str('Folder to create the booklet in.') },
     run: async (a) => ({ dir: (await Vn.openPack(asStr(a, 'path'), asStr(a, 'parent_dir'))) ?? null })
+  },
+
+  // ---------------- team (live session)
+  {
+    name: 'session_status',
+    title: 'Live session status',
+    group: 'Team',
+    readOnly: true,
+    noProject: true,
+    description: 'The live session: state, role, code, direct addresses, who is here and where, and files people saved that you have not pulled.',
+    run: () => {
+      const { status, presence, log } = T.useCollab.getState()
+      return {
+        state: status.state,
+        role: status.role,
+        code: status.code,
+        addresses: status.addresses,
+        me: status.me?.name,
+        peers: status.peers.map((p) => ({ name: p.name, host: !!p.host, at: presence[p.id] ?? null })),
+        to_pull: T.pullable(log).map((l) => ({ path: l.file!.path, by: l.file!.by, deleted: l.file!.hash === null, size: l.file!.size })),
+        message: status.message
+      }
+    }
+  },
+  {
+    name: 'start_session',
+    title: 'Start live session',
+    group: 'Team',
+    description: 'Host a live session for the open booklet. Returns the code to give to teammates. Notes, moodboard, page order and settings sync live; saved files are announced for each person to pull.',
+    params: { direct: bool('Also accept direct connections on a port (same network / Tailscale). Default true.'), port: int('Port for direct connections (default 47800).') },
+    run: async (a) => {
+      const st = await T.start({ direct: asBool(a, 'direct') ?? true, port: asNum(a, 'port') })
+      S().set('tab', 'team')
+      return { code: st.code, addresses: st.addresses }
+    }
+  },
+  {
+    name: 'join_session',
+    title: 'Join live session',
+    group: 'Team',
+    noProject: true,
+    description: "Join a teammate's live session by code (or at a direct address). With a booklet open it must be the same booklet; with none open the booklet folder is made in parent_dir (default: a folder dialog).",
+    params: { code: str('Session code.'), address: str('Direct address "ip[:port]" (optional).'), parent_dir: str('Folder to create the booklet in when none is open.') },
+    required: ['code'],
+    run: async (a) => {
+      const dir = await T.join(asStr(a, 'code')!, asStr(a, 'address'), asStr(a, 'parent_dir'))
+      if (dir) S().set('tab', 'team')
+      return { dir }
+    }
+  },
+  {
+    name: 'leave_session',
+    title: 'Leave live session',
+    group: 'Team',
+    noProject: true,
+    description: 'Leave the live session (the host ends it for everyone). Your booklet stays as it is.',
+    run: () => T.leave()
+  },
+  {
+    name: 'pull_file',
+    title: 'Pull file',
+    group: 'Team',
+    description: "Get a teammate's saved version of a file from the activity log (your copy is kept in .booklet/replaced/). Give path, or all = true for every file waiting.",
+    params: { path: str('Project-relative path, e.g. faces/03-front.psd.'), all: bool('Pull everything waiting.') },
+    run: async (a) => {
+      if (asBool(a, 'all')) return T.pullAll()
+      const path = asStr(a, 'path') ?? fail('Give path or all')
+      const e = T.pullable().find((l) => l.file!.path === path) ?? fail(`Nothing to pull for ${path}`)
+      await T.pull(e.id)
+      return { pulled: path }
+    }
   }
 ]
 

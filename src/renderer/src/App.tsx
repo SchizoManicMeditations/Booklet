@@ -18,6 +18,7 @@ import { Viewport3D } from './three/Viewport3D'
 import { MoodBoard } from './ui/MoodBoard'
 import * as Mood from './store/moodboard'
 import * as Vn from './store/versions'
+import { JoinForm, LiveBadge } from './ui/TeamPanel'
 
 export function App() {
   const project = useStore((s) => s.project)
@@ -112,6 +113,8 @@ function Welcome() {
               Preferences…
             </button>
           </div>
+          <div className="caps muted" style={{ marginTop: 6 }} title="Someone is hosting a live session: type their code to get the booklet and work on it together">Join a live session</div>
+          <JoinForm compact />
           {settings.recent.length > 0 && (
             <>
               <div className="caps muted" style={{ marginTop: 6 }}>Recent</div>
@@ -382,6 +385,7 @@ function StatusBar() {
       </span>
       <CursorReadout />
       <span className="sep" />
+      <LiveBadge />
       <span>{leaf ? `${leaf.name}${sel.side ? ' · ' + sel.side : ''}` : '—'}</span>
       <span className="sep" />
       <span className="mono">watching faces/</span>

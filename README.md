@@ -131,6 +131,19 @@ Work on one booklet together, live, without a server. **File → Live Session** 
 - **Files are not pushed.** When someone saves a PSD or other face file, the activity log says
   "Mia saved faces/03-front.psd", with **Pull**. Pull when you want their copy (yours goes to `.booklet/replaced/`).
   Moodboard images pull automatically (switch it off in the Team tab).
+- **Nothing of yours is overwritten by a plain Pull.** Every save says which copy it was made from, and each booklet
+  folder remembers which copy it last shared (`.booklet/sync.json`). So the log can tell a safe update (they built on
+  what you have) from a **conflict**: you both changed the file, they edited an older copy than yours, or you changed it
+  while you were away. A conflict has **Take theirs** (yours goes to `.booklet/replaced/`) and **Keep mine** (theirs is
+  saved to `.booklet/conflicts/`, and yours goes out to everyone as the newer copy). *Pull all* skips conflicts.
+- **Away and back:** files you saved while disconnected (or before joining) are offered to everyone when you reconnect.
+  Files saved while you were gone show up to pull, including ones the host hasn't pulled.
+- **Save into the booklet's `faces/` folder.** The app only sees saves there. If an editor saves a face to your
+  Desktop, Documents, Pictures or Downloads instead (PhotoCraft's Save As can start there), the app offers to move it in.
+- **Host on Linux with a firewall** (ufw is on by default on CachyOS and some other distros): teammates stay on
+  "connecting" until you open the session port once with `sudo ufw allow 47800` (the Team tab shows the command). The
+  port covers both direct and code connections. Windows asks to allow the app the first time you host: allow it.
+- Everyone needs the same release: 0.4.3 changed the session protocol (the app says so if versions differ).
 - The host ending the session ends it for everyone; everybody keeps the booklet as it was.
 - Put your name in the Team tab so people know who did what.
 

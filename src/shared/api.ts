@@ -11,6 +11,8 @@ export interface BookletApi {
     watch(dir: string): Promise<void>
   }
   fs: {
+    /** Move a face file saved outside the booklet into faces/rel (the copy there is kept in .booklet/replaced/). */
+    adoptFace(dir: string, abs: string, rel: string): Promise<void>
     read(dir: string, rel: string): Promise<ArrayBuffer>
     write(dir: string, rel: string, data: ArrayBuffer): Promise<void>
     stat(dir: string, rels: string[]): Promise<FileStat[]>
@@ -116,12 +118,14 @@ export interface BookletApi {
     attach(dir: string): Promise<void>
     op(cseq: number, ops: import('./patch').Op[]): void
     presence(p: CollabPresence): void
-    /** Fetch a file someone announced (hash null = they deleted it). */
-    pull(rel: string, hash: string | null, size?: number): Promise<void>
+    /** Fetch a file someone announced (hash null = they deleted it). See PullMode. */
+    pull(rel: string, hash: string | null, size?: number, mode?: import('./types').PullMode): Promise<import('./types').PullResult>
     leave(): Promise<void>
     onEvent(cb: (e: CollabEvent) => void): () => void
   }
   onFaceFileChanged(cb: (rel: string) => void): () => void
+  /** A face file was saved outside the booklet (Desktop, Documents, …) under the name of one in faces/. */
+  onFaceSavedElsewhere(cb: (abs: string, rel: string) => void): () => void
   /** A .bkpack was double-clicked (or passed on the command line). */
   onOpenPack(cb: (file: string) => void): () => void
   onMenu(cb: (cmd: string) => void): () => void

@@ -505,6 +505,8 @@ export interface CollabStatus {
   me: CollabPeer | null
   peers: CollabPeer[]
   message?: string
+  /** host: why teammates may not reach you (a firewall), with the fix */
+  hint?: string
 }
 
 /** A file someone saved, added or deleted during the session (or that differed when you joined). */
@@ -516,12 +518,32 @@ export interface CollabFile {
   by: string
   from: string
   at: number
-  /** your copy already matches */
-  same?: boolean
+  /** the content the saver started from (null = a new file); absent = not known (a file list at join) */
+  parent?: string | null
+  /** how it relates to your copy (main/sync.ts): same, older than yours, a safe update, or a conflict */
+  relation?: 'same' | 'older' | 'update' | 'conflict'
+  /** conflict: both changed it / you changed it while away / they edited an older copy / no shared history yet */
+  why?: 'both' | 'away' | 'stale' | 'unknown'
+  /** your copy's modification time (ms), for conflicts */
+  mineAt?: number
   /** your own save */
   mine?: boolean
+  /** a conflict was settled: took = they took the other copy; kept = they kept theirs (and offer it as the newer) */
+  resolved?: 'took' | 'kept'
+  /** your save could not be sent (not connected); it is announced when you reconnect */
+  unsent?: boolean
   /** found when joining: the host's copy differs from yours */
   initial?: boolean
+}
+
+/** How to take a file: safe = only if it is an update (else a conflict error); theirs = replace yours (kept in
+ * .booklet/replaced/); mine = keep yours, theirs is saved to .booklet/conflicts/ and yours is offered to everyone. */
+export type PullMode = 'safe' | 'theirs' | 'mine'
+export interface PullResult {
+  /** the file was opened in an editor from this app: its next save may overwrite what was pulled */
+  openInEditor?: boolean
+  /** mine: where their copy was put */
+  asideAt?: string
 }
 
 export interface CollabWelcome {

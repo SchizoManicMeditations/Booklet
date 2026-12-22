@@ -4,7 +4,12 @@
 //
 //   booklet.json  edits travel as path ops (shared/patch.ts): host applies, numbers and sends them to everyone
 //   faces/, moodboard/  saves are only announced ("Mia modified faces/03-front.psd"); a peer pulls a file when
-//                 they want it, from whoever has that version, through the host
+//                 they want it, from whoever has that version, through the host. Every announcement carries the
+//                 content the saver started from (parent), and each folder keeps a ledger of what it last agreed on
+//                 (main/sync.ts), so an offer is classified as an update, an older copy, or a conflict: a plain pull
+//                 never replaces changes of yours that the other copy lacks.
+//   reconnect     a guest compares folders with the host's list and the host's latest offers: what it saved while
+//                 away is announced then, what the others saved shows up to pull
 //
 // Wire format: one JSON message per line. A connection starts with challenge → hello (HMAC of the room code over the
 // host's nonce) → welcome (the booklet, the peers, the host's file list).
@@ -19,10 +24,14 @@ import { StringDecoder } from 'node:string_decoder'
 import { watch, type FSWatcher } from 'chokidar'
 import Hyperswarm from 'hyperswarm'
 import { apply, type Op } from '@shared/patch'
-import type { CollabEvent, CollabFile, CollabPeer, CollabPresence, CollabStatus, CollabWelcome, Project } from '@shared/types'
+import type { CollabEvent, CollabFile, CollabPeer, CollabPresence, CollabStatus, CollabWelcome, Project, PullMode, PullResult } from '@shared/types'
+import { conflictText } from '@shared/defaults'
+import { firewallHint } from './netcheck'
+import { SyncLedger, type ConflictWhy, type Relation } from './sync'
 import { VersionStore } from './versions'
 
-const PROTO = 1
+// 2: file announcements carry parent, welcome carries offers (0.4.3)
+const PROTO = 2
 export const DIRECT_PORT = 47800
 const CHUNK = 256 * 1024
 const MAX_LINE = 64 * 1024 * 1024
@@ -62,25 +71,47 @@ export function normalizeCode(c: string) {
   return s.match(/.{4}/g)!.join('-')
 }
 
-async function hashFile(abs: string): Promise<{ hash: string; size: number } | null> {
+async function hashFile(abs: string): Promise<{ hash: string; size: number; mtimeMs: number } | null> {
   try {
     const st = await fs.stat(abs)
     if (!st.isFile()) return null
     const h = createHash('sha256')
     await new Promise<void>((res, rej) => createReadStream(abs).on('data', (d) => h.update(d)).on('end', res).on('error', rej))
-    return { hash: h.digest('hex'), size: st.size }
+    return { hash: h.digest('hex'), size: st.size, mtimeMs: st.mtimeMs }
   } catch {
     return null
   }
 }
 
 let tmpN = 0
+/** Write via a temp file + rename. On Windows the rename fails while another program (Photoshop, a virus scanner,
+ * the indexer) holds the file for a moment, so it is retried for a few seconds. */
 async function writeAtomic(abs: string, data: Buffer) {
   await fs.mkdir(path.dirname(abs), { recursive: true })
   const tmp = `${abs}.tmp-${process.pid}-${++tmpN}`
   await fs.writeFile(tmp, data)
-  await fs.rename(tmp, abs)
+  for (let i = 0; ; i++) {
+    try {
+      return await fs.rename(tmp, abs)
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code
+      if (i >= 20 || !['EPERM', 'EBUSY', 'EACCES'].includes(code ?? '')) {
+        await fs.rm(tmp, { force: true })
+        throw code === 'EBUSY' || code === 'EPERM' ? new Error(`${path.basename(abs)} is in use by another program (close it there, then pull again)`) : e
+      }
+      await new Promise((r) => setTimeout(r, 250))
+    }
+  }
 }
+
+/** Files opened in an editor from this app (abs paths): pulling one while it is open there is risky. */
+const openedInEditor = new Set<string>()
+export const noteOpenedInEditor = (abs: string) => void openedInEditor.add(path.resolve(abs))
+
+const stamp = () => new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)
+
+/** A promise that gives up after ms (cleanup that must not hang the app). */
+const within = (p: Promise<unknown>, ms: number) => Promise.race([p.catch(() => undefined), new Promise((r) => setTimeout(r, ms))])
 
 // ---------------------------------------------------------------- one connection, line-delimited JSON
 class Conn {
@@ -143,7 +174,7 @@ interface Pull {
   size: number
   chunks: Buffer[]
   got: number
-  resolve(): void
+  resolve(b: Buffer): void
   reject(e: Error): void
   timer: NodeJS.Timeout
 }
@@ -168,6 +199,9 @@ export class CollabSession {
   private guests = new Map<string, Conn>()
   private owners = new Map<string, string>()
   private forwards = new Map<string, Conn>()
+  /** the latest announcement of each file in this session (sent to people who join later) */
+  private offers = new Map<string, CollabFile>()
+  private hint: string | undefined
   private colorN = 1
   // guest
   private hostConn: Conn | null = null
@@ -177,12 +211,18 @@ export class CollabSession {
   private bookletId: number | null = null
   private welcomeWaiter: { resolve(w: CollabWelcome): void; reject(e: Error): void } | null = null
   private retry: NodeJS.Timeout | null = null
+  /** a connection to the host's computer was made (so a timeout is not the network's fault) */
+  private reached = false
   private hostManifest: Record<string, { hash: string; size: number }> = {}
+  private hostOffers: CollabFile[] = []
   // both
   private presence = new Map<string, CollabPresence>()
   private pulls = new Map<string, Pull>()
   private reqN = 0
   private justWrote = new Map<string, string>()
+  private ledger: SyncLedger | null = null
+  /** the latest offer received for each file (its parent is needed to re-check a pull) */
+  private received = new Map<string, CollabFile>()
 
   constructor(
     role: 'host' | 'guest',
@@ -200,12 +240,19 @@ export class CollabSession {
   static async host(dir: string, project: Project, name: string, emit: (e: CollabEvent) => void, opts: { direct?: boolean; port?: number } = {}) {
     const s = new CollabSession('host', newCode(), name, emit)
     s.dir = dir
+    s.ledger = new SyncLedger(dir)
     s.doc = project
-    s.swarm = new Hyperswarm()
+    // the DHT's UDP socket on the same port number as the direct TCP one, so one firewall rule ("ufw allow 47800")
+    // lets teammates in either way; Hyperswarm moves to a free port by itself when it is taken
+    s.swarm = new Hyperswarm({ port: opts.port ?? DIRECT_PORT })
     s.swarm.on('connection', (sock: Duplex) => s.accept(sock))
     s.discovery = s.swarm.join(topicOf(s.code), { server: true, client: false })
     if (opts.direct !== false) await s.listen(opts.port ?? DIRECT_PORT)
+    s.hint = firewallHint(s.port || DIRECT_PORT)
     await s.watch()
+    // what the host's folder has now is what the session starts from; changes since the last session count as the
+    // host's own, so an offer that doesn't build on them is a conflict, not an update
+    for (const [rel, f] of Object.entries(await s.manifest())) if (s.ledger.get(rel)?.base !== f.hash) s.ledger.synced(rel, f.hash, true)
     // the code only works once the DHT has our announcement (a few seconds); don't wait forever when offline
     await Promise.race([s.discovery.flushed().catch(() => undefined), new Promise((r) => setTimeout(r, 15000))])
     s.state = 'live'
@@ -217,10 +264,16 @@ export class CollabSession {
     const s = new CollabSession('guest', normalizeCode(code), name, emit)
     s.bookletId = opts.bookletId ?? null
     const welcome = new Promise<CollabWelcome>((resolve, reject) => (s.welcomeWaiter = { resolve, reject }))
-    const timer = setTimeout(
-      () => s.welcomeWaiter?.reject(new Error(opts.address ? `No answer from ${opts.address}. Is the host in the session, and is the address right?` : 'Could not find the session. Check the code, and that the host still has it open')),
-      opts.address ? 15000 : 45000
-    )
+    const firewall = 'If the host is on Linux, their firewall may be dropping the connection: their Team tab shows the one command that opens it'
+    const timer = setTimeout(() => {
+      const why = s.reached
+        ? `Reached the host's computer, but the session never answered. Make sure you both run the same Booklet Builder release`
+        : opts.address
+          ? `No answer from ${opts.address}. Check the host is in the session and the address is right. ${firewall}`
+          : `Could not reach the session. Check the code, and that the host still has it open. ${firewall}. On the same network, try the host's direct address`
+      s.welcomeWaiter?.reject(new Error(why))
+    }, opts.address ? 15000 : 45000)
+    s.message = opts.address ? `Connecting to ${opts.address}…` : 'Looking for the session…'
     s.status()
     try {
       if (opts.address) {
@@ -273,7 +326,16 @@ export class CollabSession {
     if (!this.address || this.ended) return
     const sock = net.connect(this.address.port, this.address.host)
     sock.setKeepAlive(true, 5000)
-    sock.on('error', () => undefined)
+    sock.on('connect', () => {
+      this.reached = true
+      if (this.state === 'connecting') (this.message = 'Reached the host, saying hello…'), this.status()
+    })
+    sock.on('error', (e: NodeJS.ErrnoException) => {
+      // refused = the computer answered but nothing listens there: say so now instead of after the timeout
+      if (e.code !== 'ECONNREFUSED' || this.state !== 'connecting' || this.reached || !this.welcomeWaiter) return
+      this.welcomeWaiter.reject(new Error(`${this.address!.host}:${this.address!.port} refused the connection: the host isn't in a session, or listens on another port (their Team tab lists the address)`))
+      this.welcomeWaiter = null
+    })
     sock.on('close', () => {
       if (this.ended || (this.hostConn && this.hostConn.sock !== sock)) return
       if (this.welcomeWaiter && this.state === 'connecting') return // the join timeout reports it
@@ -292,7 +354,16 @@ export class CollabSession {
 
   statusObj(): CollabStatus {
     const peers = this.role === 'host' ? [this.me, ...[...this.guests.values()].map((c) => c.peer!).filter(Boolean)] : this.peers
-    return { state: this.state, role: this.role, code: this.code, addresses: this.role === 'host' ? this.addresses() : [], me: this.me, peers, message: this.message || undefined }
+    return {
+      state: this.state,
+      role: this.role,
+      code: this.code,
+      addresses: this.role === 'host' ? this.addresses() : [],
+      me: this.me,
+      peers,
+      message: this.message || undefined,
+      hint: this.role === 'host' && this.state !== 'ended' ? this.hint : undefined
+    }
   }
   private status() {
     this.emit({ t: 'status', status: this.statusObj() })
@@ -301,6 +372,11 @@ export class CollabSession {
   // ------------------------------------------------------------ connections
   private accept(sock: Duplex) {
     if (this.ended) return void sock.destroy()
+    if (this.role === 'guest' && this.swarm && this.state === 'connecting') {
+      this.reached = true
+      this.message = 'Found the host, saying hello…'
+      this.status()
+    }
     const conn = new Conn(sock, (c, m) => void this.onMsg(c, m).catch(() => undefined), (c) => this.onClose(c))
     if (this.role === 'host') {
       const nonce = randomBytes(16).toString('hex')
@@ -367,7 +443,9 @@ export class CollabSession {
         project: this.doc!,
         presence: Object.fromEntries(this.presence)
       }
-      c.send({ t: 'welcome', welcome, seq: this.seq, manifest: await this.manifest() })
+      // offers: the latest save of each file by someone still here, which the host may not have pulled
+      const offers = [...this.offers.values()].filter((f) => f.from !== id && (f.from === this.me.id || this.guests.has(f.from)))
+      c.send({ t: 'welcome', welcome, seq: this.seq, manifest: await this.manifest(), offers })
       this.broadcast({ t: 'peers', peers: this.statusObj().peers }, c)
       if (!old) this.emit({ t: 'log', text: `${peer.name} joined`, by: peer.name })
       this.status()
@@ -387,6 +465,7 @@ export class CollabSession {
         const f = this.cleanFile(m.file, c.peer)
         if (!f) break
         if (f.hash) this.owners.set(f.hash, from)
+        this.offers.set(f.path, f)
         this.broadcast({ t: 'file', file: f }, c)
         await this.toRenderer(f)
         break
@@ -420,7 +499,7 @@ export class CollabSession {
 
   /** Someone wants a file: send ours if we have that version, else ask whoever announced it. */
   private async route(c: Conn, req: string, rel: string, hash: string) {
-    if (await this.serve(c, req, rel, hash, false)) return
+    if (await this.serve(c, req, rel, hash)) return
     const owner = this.guests.get(this.owners.get(hash) ?? '')
     if (owner && owner !== c) {
       this.forwards.set(req, c)
@@ -447,6 +526,7 @@ export class CollabSession {
         this.peers = w.peers
         this.hostPeer = w.peers.find((p) => p.host) ?? null
         this.hostManifest = m.manifest ?? {}
+        this.hostOffers = Array.isArray(m.offers) ? m.offers.map((f: Msg) => this.cleanFile(f, null)).filter((f: CollabFile | null): f is CollabFile => !!f) : []
         this.bookletId = w.project.createdAt
         this.presence = new Map(Object.entries(w.presence ?? {}))
         const first = this.state === 'connecting'
@@ -486,7 +566,7 @@ export class CollabSession {
         break
       }
       case 'get':
-        if (!(await this.serve(c, String(m.req), String(m.path), String(m.hash), true))) c.send({ t: 'fail', req: m.req, reason: 'That version is gone from their folder' })
+        if (!(await this.serve(c, String(m.req), String(m.path), String(m.hash)))) c.send({ t: 'fail', req: m.req, reason: 'That version is gone from their folder' })
         break
       case 'chunk':
       case 'fail':
@@ -498,20 +578,51 @@ export class CollabSession {
     }
   }
 
-  /** After joining: the files whose host copy differs from yours go to the log, to pull if you want them. */
+  /**
+   * After joining, and after every reconnect: compare this folder with the host's files and with the session's latest
+   * offers. Theirs that are updates or conflicts go to the log; ours that they lack, or have an older copy of, are
+   * offered to everyone (that is how saves made while away, or before joining, reach the others).
+   */
   async announceDifferences() {
-    if (this.role !== 'guest' || !this.dir) return
+    if (this.role !== 'guest' || !this.dir || !this.ledger) return
+    const L = this.ledger
     const mine = await this.manifest()
-    for (const [rel, f] of Object.entries(this.hostManifest)) {
-      if (!isSharedPath(rel) || mine[rel]?.hash === f.hash) continue
-      this.emit({ t: 'file', file: { path: rel, hash: f.hash, size: f.size, by: this.hostPeer?.name ?? 'host', from: this.hostPeer?.id ?? '', at: Date.now(), initial: true } })
+    const host = this.hostManifest
+    const offered = new Set(this.hostOffers.map((f) => f.path))
+    const by = this.hostPeer?.name ?? 'host'
+    for (const rel of new Set([...Object.keys(mine), ...Object.keys(host)])) {
+      if (!isSharedPath(rel)) continue
+      const local = mine[rel]?.hash ?? null
+      const remote = host[rel]?.hash ?? null
+      const e = L.get(rel)
+      if (local === remote) {
+        if (local && e?.base !== local) L.synced(rel, local, false)
+        continue
+      }
+      if (remote === null) {
+        // the host has no copy: ours is new to them (if they deleted it, they see it as a file to pull back)
+        if (!offered.has(rel)) this.announce({ path: rel, hash: local, size: mine[rel]?.size ?? 0 }, e?.base ?? null, true)
+        continue
+      }
+      const c = L.classify(rel, local, remote, undefined, this.inHistory)
+      if (c.rel === 'older') {
+        // they are behind us: offer ours as built on their copy, so it is a plain update for them
+        this.announce({ path: rel, hash: local, size: mine[rel]?.size ?? 0 }, remote, true)
+        continue
+      }
+      await this.toRenderer({ path: rel, hash: remote, size: host[rel].size, by, from: this.hostPeer?.id ?? '', at: Date.now(), initial: true }, c)
+      // we changed it while away and they moved on too: tell everyone there are two versions
+      if (c.rel === 'conflict' && c.why === 'away' && local) this.announce({ path: rel, hash: local, size: mine[rel].size }, e?.base ?? null, true)
     }
+    // the latest saves of people still here that the host hasn't pulled
+    for (const f of this.hostOffers) if (f.from !== this.me.id && f.hash !== (host[f.path]?.hash ?? null)) await this.toRenderer({ ...f, initial: true })
   }
 
   // ------------------------------------------------------------ both sides
   /** The booklet folder is open here: watch it and (guest) compare with the host's files. */
   async attach(dir: string) {
     this.dir = dir
+    this.ledger ??= new SyncLedger(dir)
     await this.watch()
     await this.announceDifferences()
   }
@@ -530,25 +641,40 @@ export class CollabSession {
 
   private cleanFile(f: Msg | undefined, peer: CollabPeer | null): CollabFile | null {
     if (!f || !isSharedPath(String(f.path))) return null
-    const hash = f.hash === null ? null : /^[0-9a-f]{64}$/.test(String(f.hash)) ? String(f.hash) : undefined
+    const hashOf = (v: unknown) => (v === null ? null : /^[0-9a-f]{64}$/.test(String(v)) ? String(v) : undefined)
+    const hash = hashOf(f.hash)
     if (hash === undefined) return null
+    const parent = 'parent' in f ? hashOf(f.parent) : undefined
     return {
       path: String(f.path),
       hash,
       size: Number(f.size) || 0,
       by: peer?.name ?? String(f.by ?? 'someone').slice(0, 40),
       from: peer?.id ?? String(f.from ?? ''),
-      at: Number(f.at) || Date.now()
+      at: Number(f.at) || Date.now(),
+      ...(parent !== undefined ? { parent } : {}),
+      ...(f.resolved === 'took' || f.resolved === 'kept' ? { resolved: f.resolved as 'took' | 'kept' } : {})
     }
   }
-  /** Pass an announcement to this window, marked when our copy already matches. */
-  private async toRenderer(f: CollabFile) {
-    let same = false
-    if (this.dir) {
-      const local = await hashFile(path.join(this.dir, f.path))
-      same = f.hash === null ? !local : local?.hash === f.hash
+
+  /** Content in this folder's version history (an old copy of ours, for files the ledger has no entry for yet). */
+  private inHistory = (h: string) => {
+    try {
+      return !!this.dir && this.versionsOf(this.dir).hasObject(h)
+    } catch {
+      return false
     }
-    this.emit({ t: 'file', file: { ...f, same } })
+  }
+
+  /** Pass an offer to this window, classified against our copy (sync.ts). */
+  private async toRenderer(f: CollabFile, pre?: { rel: Relation; why?: ConflictWhy }) {
+    this.received.set(f.path, f)
+    const local = this.dir ? await hashFile(path.join(this.dir, f.path)) : null
+    const lh = local?.hash ?? null
+    const c = pre ?? this.ledger?.classify(f.path, lh, f.hash, f.parent, this.inHistory) ?? { rel: lh === f.hash ? 'same' : 'update' }
+    if (c.rel === 'same' && f.hash && this.ledger && this.ledger.get(f.path)?.base !== f.hash) this.ledger.synced(f.path, f.hash, false)
+    if (c.rel === 'same' && f.initial) return
+    this.emit({ t: 'file', file: { ...f, relation: c.rel, why: c.why, mineAt: local?.mtimeMs } })
   }
 
   private manifestCache = new Map<string, { size: number; mtimeMs: number; hash: string }>()
@@ -568,14 +694,19 @@ export class CollabSession {
         if (e.isDirectory()) await visit(r)
         else if (e.isFile() && isSharedPath(r)) {
           const abs = path.join(this.dir!, r)
-          const st = await fs.stat(abs)
+          let st: import('node:fs').Stats
+          try {
+            st = await fs.stat(abs)
+          } catch {
+            continue
+          }
           const c = this.manifestCache.get(r)
           if (c && c.size === st.size && c.mtimeMs === st.mtimeMs) out[r] = { hash: c.hash, size: c.size }
           else {
             const h = await hashFile(abs)
             if (!h) continue
             this.manifestCache.set(r, { size: st.size, mtimeMs: st.mtimeMs, hash: h.hash })
-            out[r] = h
+            out[r] = { hash: h.hash, size: h.size }
           }
         }
       }
@@ -602,28 +733,37 @@ export class CollabSession {
       const h = await hashFile(abs)
       if (!h) return
       if (this.justWrote.get(r) === h.hash) return void this.justWrote.delete(r)
-      this.announce({ path: r, hash: h.hash, size: h.size })
+      // already what the session has (a pull landing, a save that changed nothing)
+      if (this.ledger?.get(r)?.base === h.hash) return
+      this.announce({ path: r, hash: h.hash, size: h.size }, this.ledger?.get(r)?.base ?? null)
     }
     const removed = (abs: string) => {
       const r = rel(abs)
       if (!isSharedPath(r)) return
       if (this.justWrote.get(r) === 'deleted') return void this.justWrote.delete(r)
-      this.announce({ path: r, hash: null, size: 0 })
+      if (this.ledger?.has(r) && this.ledger.get(r)!.base === null) return
+      this.announce({ path: r, hash: null, size: 0 }, this.ledger?.get(r)?.base ?? null)
     }
     this.watcher.on('add', (p) => void changed(p)).on('change', (p) => void changed(p)).on('unlink', removed)
   }
 
-  private announce(f: { path: string; hash: string | null; size: number }) {
-    const file: CollabFile = { ...f, by: this.me.name, from: this.me.id, at: Date.now() }
+  /** Offer our copy of a file to everyone. parent = the content it was made from (what they need to have for it to
+   * be a plain update). Not connected: it stays out of the ledger, and the next reconnect offers it. */
+  private announce(f: { path: string; hash: string | null; size: number }, parent: string | null, initial = false, resolved?: 'took' | 'kept') {
+    const file: CollabFile = { ...f, parent, by: this.me.name, from: this.me.id, at: Date.now(), ...(resolved ? { resolved } : {}) }
+    const sent = this.role === 'host' || (!!this.hostConn && this.state === 'live')
     if (this.role === 'host') {
       if (f.hash) this.owners.set(f.hash, this.me.id)
+      this.offers.set(f.path, file)
       this.broadcast({ t: 'file', file })
-    } else this.hostConn?.send({ t: 'file', file })
-    this.emit({ t: 'file', file: { ...file, mine: true, same: true } })
+    } else if (sent) this.hostConn!.send({ t: 'file', file })
+    // took: we now have what they have, which is not a save of ours (pull() updated the ledger)
+    if (sent && resolved !== 'took') this.ledger?.synced(f.path, f.hash, true)
+    this.emit({ t: 'file', file: { ...file, mine: true, relation: 'same', ...(initial ? { initial } : {}), ...(sent ? {} : { unsent: true }) } })
   }
 
   /** Send our copy of a file if it has this content (from the folder, or the version history). */
-  private async serve(c: Conn, req: string, rel: string, hash: string, _asOwner: boolean): Promise<boolean> {
+  private async serve(c: Conn, req: string, rel: string, hash: string): Promise<boolean> {
     if (!this.dir || !isSharedPath(rel)) return false
     let buf: Buffer | null = null
     try {
@@ -636,47 +776,108 @@ export class CollabSession {
       const vs = this.versionsOf(this.dir)
       if (/^[0-9a-f]{64}$/.test(hash) && vs.hasObject(hash)) buf = await vs.blob(hash)
     }
+    if (!buf) {
+      // a copy we set aside when keeping ours
+      const aside = this.asides.get(hash)
+      if (aside) buf = await fs.readFile(aside).catch(() => null)
+      if (buf && sha(buf) !== hash) buf = null
+    }
     if (!buf) return false
     const n = Math.max(1, Math.ceil(buf.length / CHUNK))
     for (let i = 0; i < n; i++) await c.sendAwait({ t: 'chunk', req, i, n, size: buf.length, data: buf.subarray(i * CHUNK, (i + 1) * CHUNK).toString('base64') })
     return true
   }
+  private asides = new Map<string, string>()
 
-  /** Fetch a file someone announced and write it into the folder (your old copy goes to .booklet/replaced/). */
-  async pull(rel: string, hash: string | null, size = 0): Promise<void> {
+  /**
+   * Take a file someone offered (see PullMode). safe refuses when it is not a plain update (a "CONFLICT: …" error),
+   * and re-checks after the download in case you saved meanwhile. Your replaced copy goes to .booklet/replaced/.
+   */
+  async pull(rel: string, hash: string | null, size = 0, mode: PullMode = 'safe'): Promise<PullResult> {
     if (!this.dir) throw new Error('No booklet folder is open')
     if (!isSharedPath(rel)) throw new Error(`${rel} is not a shared file`)
     const abs = path.join(this.dir, rel)
+    const local = await hashFile(abs)
+    const lh = local?.hash ?? null
+    const out: PullResult = openedInEditor.has(path.resolve(abs)) ? { openInEditor: true } : {}
+    const check = (now: string | null) => {
+      if (mode !== 'safe' || !this.ledger) return
+      const offer = this.received.get(rel)
+      const c = this.ledger.classify(rel, now, hash, offer && offer.hash === hash ? offer.parent : undefined, this.inHistory)
+      if (c.rel === 'conflict') throw new Error(`CONFLICT: ${conflictText(c.why)}. Choose Take theirs or Keep mine`)
+      if (c.rel === 'older') throw new Error('OLDER: their copy is older than yours (yours has been offered to them)')
+    }
+    check(lh)
+    if (mode === 'mine') {
+      // keep ours: theirs counts as an older version from now on; it is kept aside, and ours goes out built on it
+      this.ledger?.superseded(rel, hash)
+      if (hash && lh !== hash) {
+        try {
+          const buf = await this.fetch(rel, hash, size)
+          const to = path.join(this.dir, '.booklet', 'conflicts', stamp(), rel)
+          await writeAtomic(to, buf)
+          this.asides.set(hash, to)
+          out.asideAt = path.relative(this.dir, to).split(path.sep).join('/')
+        } catch {
+          /* theirs is gone: keeping ours still resolves it */
+        }
+      }
+      if (lh !== hash) this.announce({ path: rel, hash: lh, size: local?.size ?? 0 }, hash, false, 'kept')
+      return out
+    }
     if (hash === null) {
       await this.backup(rel)
+      this.ledger?.superseded(rel, lh)
+      this.ledger?.synced(rel, null, false)
       if (existsSync(abs)) {
         this.justWrote.set(rel, 'deleted')
         await fs.rm(abs, { force: true })
       }
-      return
+      if (mode === 'theirs') this.announce({ path: rel, hash: null, size: 0 }, null, false, 'took')
+      return out
     }
-    const local = await hashFile(abs)
-    if (local?.hash === hash) return
+    if (lh === hash) {
+      this.ledger?.synced(rel, hash, false)
+      return out
+    }
     if (size > MAX_FILE) throw new Error('That file is too big to send through the session')
+    const buf = await this.fetch(rel, hash, size)
+    // you may have saved while it downloaded
+    const now = (await hashFile(abs))?.hash ?? null
+    if (now !== lh) check(now)
+    await this.backup(rel)
+    this.ledger?.superseded(rel, now)
+    this.ledger?.synced(rel, hash, false)
+    this.justWrote.set(rel, hash)
+    await writeAtomic(abs, buf)
+    // tell the others the conflict is settled (their conflict entry about our copy clears)
+    if (mode === 'theirs') this.announce({ path: rel, hash, size: buf.length }, hash, false, 'took')
+    return out
+  }
+
+  /** Download content `hash` of rel from whoever has it (through the host). */
+  private async fetch(rel: string, hash: string, size: number): Promise<Buffer> {
     const req = `${this.me.id}-${++this.reqN}`
-    const done = new Promise<void>((resolve, reject) => {
+    const done = new Promise<Buffer>((resolve, reject) => {
       const timer = setTimeout(() => (this.pulls.delete(req), reject(new Error('The transfer stalled'))), 120000)
       this.pulls.set(req, { rel, hash, size, chunks: [], got: 0, resolve, reject, timer })
     })
+    const drop = (why: string) => {
+      const p = this.pulls.get(req)!
+      clearTimeout(p.timer)
+      this.pulls.delete(req)
+      done.catch(() => undefined)
+      return new Error(why)
+    }
     if (this.role === 'guest') {
-      if (!this.hostConn) throw new Error('Not connected to the host')
+      if (!this.hostConn) throw drop('Not connected to the host')
       this.hostConn.send({ t: 'get', req, path: rel, hash })
     } else {
       const owner = this.guests.get(this.owners.get(hash) ?? '')
-      if (!owner) {
-        const p = this.pulls.get(req)!
-        clearTimeout(p.timer)
-        this.pulls.delete(req)
-        throw new Error('Nobody in the session has that version of the file any more')
-      }
+      if (!owner) throw drop('Nobody in the session has that version of the file any more')
       owner.send({ t: 'get', req, path: rel, hash })
     }
-    await done
+    return done
   }
 
   private onChunk(m: Msg) {
@@ -698,19 +899,14 @@ export class CollabSession {
     this.pulls.delete(String(m.req))
     const buf = Buffer.concat(p.chunks)
     if (sha(buf) !== p.hash) return p.reject(new Error('The file arrived damaged; try again'))
-    void (async () => {
-      await this.backup(p.rel)
-      this.justWrote.set(p.rel, p.hash)
-      await writeAtomic(path.join(this.dir!, p.rel), buf)
-    })().then(p.resolve, p.reject)
+    p.resolve(buf)
   }
 
   /** Keep the copy a pull is about to replace. */
   private async backup(rel: string) {
     const abs = path.join(this.dir!, rel)
     if (!existsSync(abs)) return
-    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)
-    const to = path.join(this.dir!, '.booklet', 'replaced', stamp, rel)
+    const to = path.join(this.dir!, '.booklet', 'replaced', stamp(), rel)
     await fs.mkdir(path.dirname(to), { recursive: true })
     await fs.copyFile(abs, to)
   }
@@ -735,8 +931,10 @@ export class CollabSession {
     for (const c of this.guests.values()) c.close()
     this.hostConn?.close()
     this.server?.close()
-    await this.watcher?.close().catch(() => undefined)
-    await this.swarm?.destroy().catch(() => undefined)
+    // neither may hang the app: a stuck DHT shutdown used to leave a failed join on "connecting" for good
+    await within(this.watcher?.close() ?? Promise.resolve(), 2000)
+    await within(this.swarm?.destroy() ?? Promise.resolve(), 3000)
+    await this.ledger?.flush()
     this.state = 'ended'
     if (!keepMessage) this.message = ''
     this.welcomeWaiter?.reject(new Error(this.message || 'Left the session'))

@@ -1,5 +1,6 @@
 // Team tab: host or join a live session, who is here and where, and the log of files people saved (pull on request).
 import { useState } from 'react'
+import { conflictText } from '@shared/defaults'
 import { faceLabel } from '../model/geometry'
 import * as T from '../store/collab'
 import { api, S, useStore } from '../store/store'
@@ -8,6 +9,7 @@ import { Check, Prop, Section, TextField } from './controls'
 const err = (e: unknown) => S().toast(e instanceof Error ? e.message : String(e), 'error')
 const tryRun = (fn: () => Promise<unknown>) => void fn().catch(err)
 const time = (t: number) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+const when = (t: number) => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 const size = (n: number) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n > 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`)
 const copy = (text: string) => void navigator.clipboard.writeText(text).then(() => S().toast('Copied'))
 
@@ -68,9 +70,43 @@ function where(p: import('@shared/types').CollabPresence | undefined) {
 
 function fileText(l: T.LogEntry) {
   const f = l.file!
+  if (f.resolved === 'took') return f.mine ? 'took the other copy of' : 'settled on the other copy of'
+  if (f.resolved === 'kept') return f.mine ? 'kept your copy of' : 'kept their copy (over the other one) of'
+  if (f.mine && f.initial) return f.hash ? 'offered your copy of' : 'offered your deletion of'
   if (f.mine) return f.hash ? 'saved' : 'deleted'
-  if (f.initial) return 'has a different copy of'
+  if (f.initial) return f.hash ? 'has a different copy of' : 'has no copy of'
   return f.hash === null ? 'deleted' : 'saved'
+}
+
+/** Both copies have changes: say why, and let them choose. */
+function ConflictRow({ l, live }: { l: T.LogEntry; live: boolean }) {
+  const f = l.file!
+  return (
+    <div style={{ marginTop: 2 }}>
+      <div style={{ color: 'var(--warn, #b7791f)' }}>
+        Conflict: {l.error ?? conflictText(f.why)}.
+        {f.why === 'unknown' && f.mineAt ? <span className="muted"> Yours was last changed {when(f.mineAt)}.</span> : null}
+      </div>
+      {live && (
+        <div className="row" style={{ marginTop: 3, gap: 4 }}>
+          <button
+            className="btn"
+            title={f.hash ? `Replace your copy with ${f.by}'s (yours is kept in .booklet/replaced/)` : 'Delete your copy (kept in .booklet/replaced/)'}
+            onClick={() => tryRun(() => T.pull(l.id, 'theirs'))}
+          >
+            Take theirs
+          </button>
+          <button
+            className="btn"
+            title={`Keep your copy and offer it to everyone as the newer one (${f.by}'s copy is saved to .booklet/conflicts/)`}
+            onClick={() => tryRun(() => T.pull(l.id, 'mine'))}
+          >
+            Keep mine
+          </button>
+        </div>
+      )}
+    </div>
+  )
 }
 
 export function TeamTab() {
@@ -137,6 +173,17 @@ export function TeamTab() {
             </div>
           )}
           {status.message && <div className="muted" style={{ marginTop: 4 }}>{status.message}</div>}
+          {status.hint && (
+            <div style={{ marginTop: 6, lineHeight: 1.45, color: 'var(--warn, #b7791f)' }}>
+              {status.hint.replace(/: (sudo .*)$/, ':')}
+              {/: (sudo .*)$/.test(status.hint) && (
+                <div className="row" style={{ marginTop: 3 }}>
+                  <span className="mono grow" style={{ wordBreak: 'break-all' }}>{status.hint.match(/: (sudo .*)$/)![1]}</span>
+                  <button className="btn" onClick={() => copy(status.hint!.match(/: (sudo .*)$/)![1])}>Copy</button>
+                </div>
+              )}
+            </div>
+          )}
           <div className="caps muted" style={{ marginTop: 8 }}>Here</div>
           {status.peers.map((p) => {
             const pr = presence[p.id]
@@ -176,7 +223,8 @@ export function TeamTab() {
             pullable.length > 0 && live ? (
               <button className="btn" onClick={(e) => (e.stopPropagation(), tryRun(async () => {
                 const r = await T.pullAll()
-                S().toast(`Pulled ${r.pulled} file${r.pulled === 1 ? '' : 's'}${r.failed.length ? `, ${r.failed.length} failed` : ''}`, r.failed.length ? 'error' : 'info')
+                const extra = [r.failed.length ? `${r.failed.length} failed` : '', r.conflicts ? `${r.conflicts} conflict${r.conflicts === 1 ? '' : 's'} to decide` : ''].filter(Boolean)
+                S().toast(`Pulled ${r.pulled} file${r.pulled === 1 ? '' : 's'}${extra.length ? `, ${extra.join(', ')}` : ''}`, r.failed.length ? 'error' : 'info')
               }))}>
                 Pull all ({pullable.length})
               </button>
@@ -198,10 +246,13 @@ export function TeamTab() {
                     <b>{l.by}</b> {fileText(l)} <span className="mono" style={{ wordBreak: 'break-all' }} title={l.file.path}>{l.file.path}</span>
                     {l.file.hash && <span className="muted"> · {size(l.file.size)}</span>}
                     {l.state === 'same' && !l.file.mine && <span className="muted"> · you have it</span>}
+                    {l.file.unsent && <span className="muted"> · not sent (offline): offered when you reconnect</span>}
+                    {l.state === 'older' && <span className="muted"> · older than yours</span>}
                     {l.state === 'old' && <span className="muted"> · newer below</span>}
                     {l.state === 'pulled' && <span className="muted"> · pulled</span>}
                     {l.state === 'pulling' && <span className="muted"> · {Math.round((l.progress ?? 0) * 100)}%</span>}
                     {l.state === 'failed' && <div style={{ color: 'var(--err, #c33)' }}>{l.error}</div>}
+                    {l.state === 'conflict' && <ConflictRow l={l} live={live} />}
                   </>
                 ) : (
                   <span className="muted">{l.text}</span>
@@ -223,7 +274,7 @@ export function TeamTab() {
 /** Status-bar badge: live with N people. */
 export function LiveBadge() {
   const status = T.useCollab((s) => s.status)
-  const waiting = T.useCollab((s) => T.pullable(s.log).length)
+  const waiting = T.useCollab((s) => T.pullable(s.log).length + T.conflicts(s.log).length)
   if (status.state === 'off' || status.state === 'ended') return null
   return (
     <>

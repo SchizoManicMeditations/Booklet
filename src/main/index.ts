@@ -6,11 +6,11 @@ import * as path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { watch, type FSWatcher } from 'chokidar'
 import { faceFileKind, newProject } from '@shared/defaults'
-import type { AppSettings, CollabEvent, CollabPresence, CollabStatus, CraftRender, FileStat, McpStatus, MoodInboxEntry, Project, ProjectOpenResult, PsdInfo, ToolResult, ToolSpec } from '@shared/types'
+import type { AppSettings, CollabEvent, CollabPresence, CollabStatus, CraftRender, FileStat, McpStatus, MoodInboxEntry, Project, ProjectOpenResult, PsdInfo, PullMode, ToolResult, ToolSpec } from '@shared/types'
 import { convertLayout, craftStatus, createLayout, createVector, openInApp, placeArt, renderCraft, setCraftCommands, type LayoutPageSpec } from './crafts'
 import { McpServer } from './mcp'
 import { checkForUpdates, cleanUpdateLeftovers } from './updater'
-import { CollabSession } from './collab'
+import { CollabSession, noteOpenedInEditor } from './collab'
 import { VersionStore } from './versions'
 
 const PROJECT_FILE = 'booklet.json'
@@ -30,6 +30,8 @@ protocol.registerSchemesAsPrivileged([
 
 let win: BrowserWindow | null = null
 let watcher: FSWatcher | null = null
+/** Desktop, Documents, … (top level only): an editor that saves a face there instead of faces/ is caught */
+let elsewhereWatcher: FSWatcher | null = null
 let collab: CollabSession | null = null
 /** Directories the renderer has opened; file IPC is only allowed inside these. */
 const openDirs = new Set<string>()
@@ -202,6 +204,42 @@ function registerIpc() {
       win?.webContents.send('face-file-changed', path.relative(dir, abs).split(path.sep).join('/'))
     }
     watcher.on('add', send).on('change', send)
+
+    // An editor that "saves" a face file into Desktop / Documents / Pictures / Downloads instead of faces/ (PhotoCraft's
+    // Save As starts there): offer to bring it in, else nobody (the preview, the session) ever sees the change.
+    await elsewhereWatcher?.close()
+    const places = (['desktop', 'documents', 'pictures', 'downloads'] as const)
+      .map((k) => {
+        try {
+          return app.getPath(k)
+        } catch {
+          return ''
+        }
+      })
+      .filter((p) => p && existsSync(p) && path.resolve(p) !== path.resolve(facesDir))
+    elsewhereWatcher = watch([...new Set(places)], { ignoreInitial: true, depth: 0, awaitWriteFinish: { stabilityThreshold: 600, pollInterval: 150 } })
+    const lastAsked = new Map<string, number>()
+    const elsewhere = (abs: string) => {
+      const name = path.basename(abs)
+      if (!faceFileKind(name) || !existsSync(path.join(facesDir, name))) return
+      if (Date.now() - (lastAsked.get(abs) ?? 0) < 20000) return
+      lastAsked.set(abs, Date.now())
+      win?.webContents.send('face-saved-elsewhere', abs, `faces/${name}`)
+    }
+    elsewhereWatcher.on('add', elsewhere).on('change', elsewhere)
+  })
+  /** Move a face file saved outside the booklet into faces/ (the copy there goes to .booklet/replaced/ first). */
+  ipcMain.handle('face:adopt', async (_e, dir: string, abs: string, rel: string) => {
+    const to = inside(dir, rel)
+    if (!rel.startsWith('faces/') || !existsSync(abs)) throw new Error('That file is gone')
+    if (existsSync(to)) {
+      const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)
+      const keep = inside(dir, `.booklet/replaced/${stamp}/${rel}`)
+      await fs.mkdir(path.dirname(keep), { recursive: true })
+      await fs.copyFile(to, keep)
+    }
+    await writeAtomic(to, await fs.readFile(abs))
+    await fs.rm(abs, { force: true })
   })
 
   ipcMain.handle('fs:read', async (_e, dir: string, rel: string) => {
@@ -239,6 +277,7 @@ function registerIpc() {
 
   ipcMain.handle('editor:open', async (_e, dir: string, rel: string) => {
     const abs = inside(dir, rel)
+    noteOpenedInEditor(abs)
     // vector files and layout documents open in VectorCraft / DesignCraft; the editor command is for PSDs
     const kind = faceFileKind(rel)
     if (kind === 'vector' || kind === 'layout') return openInApp(kind === 'vector' ? 'vectorcraft' : 'designcraft', abs, dir, (f) => shell.openPath(f))
@@ -582,9 +621,9 @@ function registerIpc() {
   ipcMain.handle('collab:attach', async (_e, dir: string) => collab?.attach(inside(dir, '.') && dir))
   ipcMain.on('collab:op', (_e, cseq: number, ops) => collab?.sendOp(cseq, ops))
   ipcMain.on('collab:presence', (_e, p: CollabPresence) => collab?.sendPresence(p))
-  ipcMain.handle('collab:pull', async (_e, rel: string, hash: string | null, size?: number) => {
+  ipcMain.handle('collab:pull', async (_e, rel: string, hash: string | null, size?: number, mode?: PullMode) => {
     if (!collab) throw new Error('Not in a session')
-    await collab.pull(rel, hash, size)
+    return collab.pull(rel, hash, size, mode === 'theirs' || mode === 'mine' ? mode : 'safe')
   })
   ipcMain.handle('collab:leave', async () => {
     await collab?.leave()
@@ -593,6 +632,8 @@ function registerIpc() {
   })
 
   ipcMain.handle('dialog:confirm', async (_e, message: string, detail?: string, ok = 'OK') => {
+    // smoke tests: BOOKLET_CONFIRM_TEST=yes|no answers without showing the dialog
+    if (process.env.BOOKLET_CONFIRM_TEST) return console.log(`[confirm] ${message}`), process.env.BOOKLET_CONFIRM_TEST === 'yes'
     const r = await dialog.showMessageBox(win!, { type: 'question', message, detail, buttons: [ok, 'Cancel'], defaultId: 0, cancelId: 1 })
     return r.response === 0
   })
@@ -840,6 +881,7 @@ app.on('will-quit', () => {
 
 app.on('window-all-closed', () => {
   void watcher?.close()
+  void elsewhereWatcher?.close()
   void collab?.leave()
   void mcp.stop()
   // quit on macOS too: one window, and MCP / the watcher stop with it

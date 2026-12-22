@@ -1092,6 +1092,30 @@ export async function renderPsd(psd: ArrayBuffer, source: import('@shared/types'
   return res.png
 }
 
+/** An editor saved a face file outside the booklet (e.g. PhotoCraft's Save As into ~/Desktop): offer to move it in,
+ * so the preview updates and a live session sees the save. */
+let adoptAsking = false
+export async function offerAdopt(abs: string, rel: string) {
+  const { dir, project } = S()
+  if (!dir || !project || adoptAsking) return
+  if (!allFaces(project).some((f) => f.face.psd === rel)) return
+  adoptAsking = true
+  try {
+    const ok = await api.dialog.confirm(
+      `${rel.slice(6)} was saved outside the booklet`,
+      `It went to ${abs}, so the booklet (and anyone in a live session) can't see it.\n\nMove it into the booklet's faces folder? The copy there now is kept in .booklet/replaced/.`,
+      'Move it in'
+    )
+    if (!ok) return
+    await api.fs.adoptFace(dir, abs, rel)
+    S().toast(`Moved ${rel.slice(6)} into the booklet`)
+  } catch (e) {
+    S().toast(e instanceof Error ? e.message : String(e), 'error')
+  } finally {
+    adoptAsking = false
+  }
+}
+
 /** Called by the file watcher with a project-relative path. */
 export function onFaceFileChanged(rel: string) {
   const p = S().project

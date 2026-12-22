@@ -12,6 +12,7 @@ const api: BookletApi = {
     watch: (dir) => inv('project:watch', dir)
   },
   fs: {
+    adoptFace: (dir, abs, rel) => inv('face:adopt', dir, abs, rel),
     read: (dir, rel) => inv('fs:read', dir, rel),
     write: (dir, rel, data) => inv('fs:write', dir, rel, data),
     stat: (dir, rels) => inv('fs:stat', dir, rels)
@@ -96,7 +97,7 @@ const api: BookletApi = {
     attach: (dir) => inv('collab:attach', dir),
     op: (cseq, ops) => ipcRenderer.send('collab:op', cseq, ops),
     presence: (p) => ipcRenderer.send('collab:presence', p),
-    pull: (rel, hash, size) => inv('collab:pull', rel, hash, size),
+    pull: (rel, hash, size, mode) => inv('collab:pull', rel, hash, size, mode ?? 'safe'),
     leave: () => inv('collab:leave'),
     onEvent(cb) {
       const h = (_: unknown, e: import('@shared/types').CollabEvent) => cb(e)
@@ -108,6 +109,11 @@ const api: BookletApi = {
     const h = (_: unknown, rel: string) => cb(rel)
     ipcRenderer.on('face-file-changed', h)
     return () => ipcRenderer.removeListener('face-file-changed', h)
+  },
+  onFaceSavedElsewhere(cb) {
+    const h = (_: unknown, abs: string, rel: string) => cb(abs, rel)
+    ipcRenderer.on('face-saved-elsewhere', h)
+    return () => ipcRenderer.removeListener('face-saved-elsewhere', h)
   },
   onOpenPack: (cb) => {
     const h = (_e: unknown, file: string) => cb(file)

@@ -154,3 +154,17 @@ export const LAYOUT_EXT = /\.(designcraft|idml|indd|indt)$/i
 export const PSD_EXT = /\.ps[db]$/i
 export const faceFileKind = (rel: string): FaceFileKind | null =>
   PSD_EXT.test(rel) ? 'psd' : VECTOR_EXT.test(rel) ? 'vector' : LAYOUT_EXT.test(rel) ? 'layout' : null
+
+/** Why a live-session file offer conflicts with your copy (main/sync.ts), as a phrase. */
+export function conflictText(why: 'both' | 'away' | 'stale' | 'unknown' | undefined) {
+  switch (why) {
+    case 'away':
+      return 'you changed this file while you were away, and the session moved on too'
+    case 'stale':
+      return "their save doesn't include your latest changes (you both changed it)"
+    case 'unknown':
+      return 'your copy and theirs differ, and there is no shared history to tell which is newer'
+    default:
+      return 'you both changed this file since you last had the same copy'
+  }
+}

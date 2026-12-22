@@ -5,10 +5,12 @@
 // it hasn't confirmed yet). When someone else's op arrives: booklet = confirmed + their op + our pending ops, so our
 // own edits never jump back. Their ops are also applied to the undo history, so Undo takes back only our own edits.
 //
-// Files (PSDs, art, moodboard images) are not synced: saves are announced into `log`, and pulled on request.
+// Files (PSDs, art, moodboard images) are not synced: saves are announced into `log`, and pulled on request. Main
+// classifies each offer against our copy (main/sync.ts): 'new' entries are safe updates (Pull, Pull all, moodboard
+// auto-pull); 'conflict' entries need a choice (Take theirs / Keep mine); 'older' ones are behind us.
 import { create } from 'zustand'
 import { apply, diff, type Op } from '@shared/patch'
-import type { CollabFile, CollabPeer, CollabPresence, CollabStatus, CollabWelcome, Project } from '@shared/types'
+import type { CollabFile, CollabPeer, CollabPresence, CollabStatus, CollabWelcome, Project, PullMode } from '@shared/types'
 import { api, S, useStore } from './store'
 
 export interface LogEntry {
@@ -17,7 +19,7 @@ export interface LogEntry {
   text?: string
   by?: string
   file?: CollabFile
-  state?: 'new' | 'same' | 'pulling' | 'pulled' | 'failed' | 'old'
+  state?: 'new' | 'same' | 'older' | 'conflict' | 'pulling' | 'pulled' | 'failed' | 'old'
   error?: string
   progress?: number
 }
@@ -154,11 +156,22 @@ function patchLog(id: number, patch: Partial<LogEntry>) {
   useCollab.setState({ log: CS().log.map((l) => (l.id === id ? { ...l, ...patch } : l)) })
 }
 
+const stateOf = (f: CollabFile): LogEntry['state'] =>
+  f.mine || f.relation === 'same' ? 'same' : f.relation === 'older' ? 'older' : f.relation === 'conflict' ? 'conflict' : 'new'
+
 function onFile(f: CollabFile) {
-  // a newer save of the same file makes the older entries not worth pulling
-  const log = CS().log.map((l) => (l.file?.path === f.path && (l.state === 'new' || l.state === 'failed') ? { ...l, state: 'old' as const } : l))
+  // a newer save of the same file by someone else makes the older entries not worth pulling; a save of yours turns
+  // them into conflicts (taking theirs now would lose what you just saved)
+  const open = (l: LogEntry) => l.state === 'new' || l.state === 'failed' || (!f.mine && l.state === 'conflict')
+  const log = CS().log.map((l) =>
+    l.file?.path === f.path && !l.file.mine && open(l)
+      ? f.mine
+        ? { ...l, state: 'conflict' as const, error: 'you saved your own version after theirs' }
+        : { ...l, state: 'old' as const }
+      : l
+  )
   useCollab.setState({ log })
-  const e = addLog({ file: f, by: f.mine ? 'You' : f.by, state: f.mine || f.same ? 'same' : 'new' })
+  const e = addLog({ file: f, by: f.mine ? 'You' : f.by, state: stateOf(f) })
   if (e.state === 'new' && f.path.startsWith('moodboard/') && f.hash && CS().autoPullMood && f.size <= AUTO_MOOD_MAX) void pull(e.id)
 }
 
@@ -278,24 +291,41 @@ export async function leave(note?: string) {
   if (wasActive) addLog({ text: note ?? 'You left the session' })
 }
 
-/** Pull the file of a log entry into your folder (your old copy is kept in .booklet/replaced/). */
-export async function pull(id: number) {
+/**
+ * Take the file of a log entry. safe: only when it is a plain update (else the entry turns into a conflict);
+ * theirs: replace yours (kept in .booklet/replaced/); mine: keep yours (theirs goes to .booklet/conflicts/) and offer
+ * yours to everyone as the newer one.
+ */
+export async function pull(id: number, mode: PullMode = 'safe') {
   const e = CS().log.find((l) => l.id === id)
   if (!e?.file || e.state === 'pulling') return
+  const was = e.state
   patchLog(id, { state: 'pulling', progress: 0, error: undefined })
   try {
-    await api.collab.pull(e.file.path, e.file.hash, e.file.size)
-    patchLog(id, { state: 'pulled', progress: 1 })
+    const r = await api.collab.pull(e.file.path, e.file.hash, e.file.size, mode)
+    patchLog(id, mode === 'mine' ? { state: 'old', error: undefined, progress: undefined } : { state: 'pulled', progress: 1 })
+    if (mode === 'mine') addLog({ text: `Kept your ${e.file.path}${r.asideAt ? `; ${e.file.by}'s copy is in ${r.asideAt}` : ''}` })
     if (e.file.path.startsWith('moodboard/')) thumbsSoon()
+    if (r.openInEditor && mode !== 'mine')
+      S().toast(`${e.file.path} is open in your editor: close it there without saving (or reopen it), or your next save will overwrite ${e.file.by}'s version`, 'error')
   } catch (err) {
-    patchLog(id, { state: 'failed', error: msg(err) })
-    throw new Error(`${e.file.path}: ${msg(err)}`)
+    const m = msg(err)
+    if (m.startsWith('CONFLICT: ')) {
+      patchLog(id, { state: 'conflict', error: m.slice(10), progress: undefined })
+      throw new Error(`${e.file.path}: ${m.slice(10)}`)
+    }
+    if (m.startsWith('OLDER: ')) return void patchLog(id, { state: 'older', error: undefined, progress: undefined })
+    patchLog(id, { state: was === 'conflict' ? 'conflict' : 'failed', error: m })
+    throw new Error(`${e.file.path}: ${m}`)
   }
 }
 
-/** Entries you could pull: the latest announcement of each file, not yours, not already matching. */
+/** Entries you could pull safely: the latest announcement of each file, not yours, an update of your copy. */
 export const pullable = (log = CS().log) => log.filter((l) => l.file && (l.state === 'new' || l.state === 'failed'))
+/** Entries that need a choice: both copies have changes the other lacks. */
+export const conflicts = (log = CS().log) => log.filter((l) => l.file && l.state === 'conflict')
 
+/** Pull every safe update. Conflicts are left alone (and counted). */
 export async function pullAll() {
   const list = pullable()
   let ok = 0
@@ -305,10 +335,10 @@ export async function pullAll() {
       await pull(l.id)
       ok++
     } catch (e) {
-      errors.push(msg(e))
+      if (CS().log.find((x) => x.id === l.id)?.state !== 'conflict') errors.push(msg(e))
     }
   }
-  return { pulled: ok, failed: errors }
+  return { pulled: ok, failed: errors, conflicts: conflicts().length }
 }
 
 export function setAutoPullMood(on: boolean) {

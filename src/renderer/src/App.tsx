@@ -173,10 +173,12 @@ function Workspace() {
   // watcher events + messages from main
   useEffect(() => {
     const off1 = api.onFaceFileChanged((rel) => C.onFaceFileChanged(rel))
+    const off3 = api.onFaceSavedElsewhere((abs, rel) => void C.offerAdopt(abs, rel))
     const off2 = api.onMenu((cmd) => cmd.startsWith('toast:') && S().toast(cmd.slice(6), 'error'))
     return () => {
       off1()
       off2()
+      off3()
     }
   }, [])
 

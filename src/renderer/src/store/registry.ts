@@ -1,7 +1,7 @@
 // The command registry: every user-level action with a name, a description and a parameter schema.
 // The top-bar menus run these, and the MCP server (src/main/mcp.ts) lists and calls exactly the same set,
 // so anything you can do from a menu an agent can do too, and vice versa.
-import { MATERIAL_PRESETS, RING_PRESETS, SIZE_PRESETS, faceFileKind } from '@shared/defaults'
+import { MATERIAL_PRESETS, RING_PRESETS, SIZE_PRESETS, conflictText, faceFileKind } from '@shared/defaults'
 import type { Disc, DiscFinish, FaceSide, FaceSource, FaceStatus, FoldDir, Leaf, Material, MaterialKind, Pocket, PocketOpen, Project, TabEdge, ToolResult, ToolSpec } from '@shared/types'
 import { discLabel, discOnFace, discsInPocket, faceKey, faceOf, faceLabel, leafShapes, materialOf, pocketById, pocketInner, pocketLabel, stackThickness, unfoldedWidth } from '../model/geometry'
 import { LIGHTS } from '../three/lights'
@@ -2161,7 +2161,9 @@ const CMDS: Command[] = [
         me: status.me?.name,
         peers: status.peers.map((p) => ({ name: p.name, host: !!p.host, at: presence[p.id] ?? null })),
         to_pull: T.pullable(log).map((l) => ({ path: l.file!.path, by: l.file!.by, deleted: l.file!.hash === null, size: l.file!.size })),
-        message: status.message
+        conflicts: T.conflicts(log).map((l) => ({ path: l.file!.path, by: l.file!.by, why: l.error ?? conflictText(l.file!.why) })),
+        message: status.message,
+        firewall: status.hint
       }
     }
   },
@@ -2203,14 +2205,20 @@ const CMDS: Command[] = [
     name: 'pull_file',
     title: 'Pull file',
     group: 'Team',
-    description: "Get a teammate's saved version of a file from the activity log (your copy is kept in .booklet/replaced/). Give path, or all = true for every file waiting.",
-    params: { path: str('Project-relative path, e.g. faces/03-front.psd.'), all: bool('Pull everything waiting.') },
+    description:
+      "Get a teammate's saved version of a file from the activity log (your copy is kept in .booklet/replaced/). Give path, or all = true for every safe update. A file both of you changed is a conflict: pulling it fails until you choose resolve = theirs (replace yours) or mine (keep yours, offer it to everyone; theirs is saved to .booklet/conflicts/). Ask the user before choosing.",
+    params: {
+      path: str('Project-relative path, e.g. faces/03-front.psd.'),
+      all: bool('Pull every safe update (conflicts are skipped and counted).'),
+      resolve: oneOf(['theirs', 'mine'], 'For a conflict: whose copy wins.')
+    },
     run: async (a) => {
       if (asBool(a, 'all')) return T.pullAll()
       const path = asStr(a, 'path') ?? fail('Give path or all')
-      const e = T.pullable().find((l) => l.file!.path === path) ?? fail(`Nothing to pull for ${path}`)
-      await T.pull(e.id)
-      return { pulled: path }
+      const resolve = asStr(a, 'resolve') as 'theirs' | 'mine' | undefined
+      const e = [...T.pullable(), ...T.conflicts()].find((l) => l.file!.path === path) ?? fail(`Nothing to pull for ${path}`)
+      await T.pull(e.id, resolve ?? 'safe')
+      return resolve === 'mine' ? { kept: path } : { pulled: path }
     }
   }
 ]

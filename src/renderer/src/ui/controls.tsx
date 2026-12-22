@@ -99,7 +99,7 @@ export function NumberField(props: {
         const dx = e.clientX - d.x
         if (Math.abs(dx) > 2) d.moved = true
         if (!d.moved) return
-        const k = e.shiftKey ? 0.1 : e.ctrlKey ? 10 : 1
+        const k = e.shiftKey ? 0.1 : e.ctrlKey || e.metaKey ? 10 : 1
         const per = slider && frac !== null ? (max - min) / 160 : step / 4
         onChange(clamp(round(d.v + dx * per * k)), d.key)
       }}

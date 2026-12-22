@@ -135,11 +135,20 @@ Work on one booklet together, live, without a server. **File → Live Session** 
 - Put your name in the Team tab so people know who did what.
 
 ## Installers
-`npm run dist` builds `dist/Booklet-Builder-<version>.AppImage`, `.tar.gz` (Linux) and `-windows.zip`.
+`npm run dist` builds `dist/Booklet-Builder-<version>.AppImage`, `.tar.gz` (Linux), `-windows.zip` and
+`-mac-arm64.zip` / `-mac-x64.zip` (`npm run dist:mac` for only the Mac ones).
 - Linux: AppImages need FUSE (`fuse2`). Without it, run with `APPIMAGE_EXTRACT_AND_RUN=1` or use the tar.gz
   (extract, run `booklet-builder`).
 - Windows: unzip anywhere, run `Booklet Builder.exe`. It's unsigned, so SmartScreen asks once (More info → Run anyway).
   A real installer (with the .bkpack association) needs Wine on the build machine: switch `build.win.target` to `nsis`.
+- macOS: pick `mac-arm64` for Apple Silicon (M1 and later), `mac-x64` for Intel Macs. Unzip, drag
+  **Booklet Builder.app** into Applications, then run this once in Terminal (the build is made on Linux, so it has no
+  Apple signature and macOS would call it "damaged"):
+  ```
+  xattr -cr "/Applications/Booklet Builder.app" && codesign --force --deep --sign - "/Applications/Booklet Builder.app"
+  ```
+  Updates install themselves from then on (the updater re-signs each new version the same way), as long as the app is
+  in a folder you can write to. VectorCraft / DesignCraft are found in /Applications.
 
 ## Menus and MCP
 Every menu entry in **File / Edit / Add / Leaf / Face / View** runs a named command (see **File → Commands & MCP Tools…**).

@@ -7,6 +7,7 @@ import * as M from '../store/moodboard'
 import { run as R } from '../store/registry'
 import { api, S, useStore } from '../store/store'
 import { showMenu, type MenuItem } from './ContextMenu'
+import { MOD } from './keys'
 
 type Cam = { x: number; y: number; z: number }
 const zoomAt = (v: Cam, k: number, cx: number, cy: number): Cam => {
@@ -325,14 +326,14 @@ export function MoodBoard() {
           setEditing(id)
         }
       },
-      { label: 'Paste', shortcut: 'Ctrl V', action: () => void navigator.clipboard.read().then(async (cl) => {
+      { label: 'Paste', shortcut: `${MOD} V`, action: () => void navigator.clipboard.read().then(async (cl) => {
           for (const c of cl) {
             const t = c.types.find((x) => x.startsWith('image/'))
             if (t) await importFiles([new File([await c.getType(t)], 'image.png', { type: t })], at)
           }
         }).catch(() => S().toast('Nothing to paste', 'error')) },
       { sep: true },
-      { label: 'Select All', shortcut: 'Ctrl A', disabled: !items.length, action: () => S().set('moodSel', items.map((i) => i.id)) },
+      { label: 'Select All', shortcut: `${MOD} A`, disabled: !items.length, action: () => S().set('moodSel', items.map((i) => i.id)) },
       { label: 'Frame All', shortcut: 'F', disabled: !items.length, action: () => frame() },
       { label: 'Needs Context Only', disabled: !items.some(M.needsLook), action: () => S().set('moodSel', items.filter(M.needsLook).map((i) => i.id)) }
     ], 'Moodboard')
@@ -424,7 +425,7 @@ export function MoodBoard() {
       {!items.length && (
         <div className="mood-empty">
           <div className="caps muted">Moodboard</div>
-          <div>Drop images here, paste them (Ctrl V), or use <b>+ Images</b>.</div>
+          <div>Drop images here, paste them ({MOD} V), or use <b>+ Images</b>.</div>
           <div className="muted">
             Link each one to the pages it inspires, write what it shows and what to take from it. That context is saved in the booklet,
             so you and any agent can reuse it without looking again.

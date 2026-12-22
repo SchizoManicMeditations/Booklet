@@ -113,7 +113,7 @@ function createWindow() {
       contextIsolation: true
     }
   })
-  Menu.setApplicationMenu(null)
+  Menu.setApplicationMenu(process.platform === 'darwin' ? macMenu() : null)
   win.webContents.setWindowOpenHandler(({ url }) => {
     void shell.openExternal(url)
     return { action: 'deny' }
@@ -124,6 +124,22 @@ function createWindow() {
   })
   if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL)
   else void win.loadFile(path.join(__dirname, '../renderer/index.html'))
+}
+
+/**
+ * The app's menus live in the window; macOS still needs a menu bar, or Cmd+Q and Cmd+C/V in text fields do nothing.
+ * Edit items only reach text fields: the page handles Cmd+Z etc. itself elsewhere (and preventDefault keeps them from the menu).
+ * No Hide item: Cmd+H is View Extras, as in Photoshop.
+ */
+function macMenu() {
+  return Menu.buildFromTemplate([
+    { role: 'appMenu', submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'services' }, { type: 'separator' }, { role: 'quit' }] },
+    {
+      role: 'editMenu',
+      submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }]
+    },
+    { role: 'windowMenu', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { role: 'togglefullscreen' }, { role: 'close' }] }
+  ])
 }
 
 // ---------- IPC ----------
@@ -826,7 +842,8 @@ app.on('window-all-closed', () => {
   void watcher?.close()
   void collab?.leave()
   void mcp.stop()
-  if (process.platform !== 'darwin') app.quit()
+  // quit on macOS too: one window, and MCP / the watcher stop with it
+  app.quit()
 })
 
 /**

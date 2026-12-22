@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import * as C from '../store/commands'
 import { useView, type OverlayKey, type Tool, type Units } from '../store/view'
 import { Check, NumberField, Seg } from './controls'
+import { MOD } from './keys'
 
 // ---------------------------------------------------------------- icons (14px, stroke = currentColor)
 const I = (d: ReactNode) => (
@@ -70,14 +71,14 @@ const GROUPS: { title: string; items: [OverlayKey, string, string?][] }[] = [
     title: 'Annotations',
     items: [
       ['notes', 'Notes'],
-      ['guides', 'Guides', 'Ctrl ;']
+      ['guides', 'Guides', `${MOD} ;`]
     ]
   },
   {
     title: 'Workspace',
     items: [
-      ['rulers', 'Rulers', 'Ctrl R'],
-      ['grid', 'Grid', "Ctrl '"]
+      ['rulers', 'Rulers', `${MOD} R`],
+      ['grid', 'Grid', `${MOD} '`]
     ]
   }
 ]
@@ -104,7 +105,7 @@ export function OverlayButton() {
       <div className="hud-box">
         <button
           className={'btn ghost icon' + (v.overlays.extras ? ' on' : '')}
-          title="Show overlays (Ctrl H)"
+          title={`Show overlays (${MOD} H)`}
           onClick={() => v.toggle('extras')}
         >
           {ICONS.eye}
@@ -118,7 +119,7 @@ export function OverlayButton() {
           <div className="pop-row">
             <Check value={v.overlays.extras} onChange={() => v.toggle('extras')} label={<b>Show overlays</b>} />
             <span className="spacer" />
-            <kbd>Ctrl H</kbd>
+            <kbd>{MOD} H</kbd>
           </div>
           <div className="pop-row">
             <span className="muted">Preset</span>
@@ -145,7 +146,7 @@ export function OverlayButton() {
           <div className="pop-row">
             <Check value={v.snap} onChange={(x) => v.set('snap', x)} label="Snap" />
             <span className="spacer" />
-            <span className="muted small" title="Hold Ctrl while dragging to bypass">Ctrl Shift ;</span>
+            <span className="muted small" title={`Hold ${MOD} while dragging to bypass`}>{MOD} Shift ;</span>
           </div>
           <div className="pop-row">
             <Check value={v.lockGuides} onChange={(x) => v.set('lockGuides', x)} label="Lock guides" />

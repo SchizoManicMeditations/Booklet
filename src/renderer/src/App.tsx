@@ -19,6 +19,7 @@ import { MoodBoard } from './ui/MoodBoard'
 import * as Mood from './store/moodboard'
 import * as Vn from './store/versions'
 import { JoinForm, LiveBadge } from './ui/TeamPanel'
+import { keys, MOD } from './ui/keys'
 
 export function App() {
   const project = useStore((s) => s.project)
@@ -109,7 +110,7 @@ function Welcome() {
             <button className="btn" title="A .bkpack someone sent you: makes the booklet folder and opens it" onClick={() => void R('open_pack')}>
               Open pack…
             </button>
-            <button className="btn ghost" title="Preferences (Ctrl ,)" onClick={() => S().set('modal', 'prefs')}>
+            <button className="btn ghost" title={`Preferences (${MOD} ,)`} onClick={() => S().set('modal', 'prefs')}>
               Preferences…
             </button>
           </div>
@@ -322,8 +323,8 @@ function TopBar({ onKeys }: { onKeys: () => void }) {
         />
       )}
       <span className="spacer" />
-      <button className="btn ghost icon" title="Undo (Ctrl+Z)" disabled={!past} onClick={() => S().undo()}>↶</button>
-      <button className="btn ghost icon" title="Redo (Ctrl+Shift+Z)" disabled={!future} onClick={() => S().redo()}>↷</button>
+      <button className="btn ghost icon" title={`Undo (${MOD}+Z)`} disabled={!past} onClick={() => S().undo()}>↶</button>
+      <button className="btn ghost icon" title={`Redo (${MOD}+Shift+Z)`} disabled={!future} onClick={() => S().redo()}>↷</button>
       <button className="btn ghost" title="Keyboard shortcuts (?)" onClick={onKeys}>?</button>
     </div>
   )
@@ -430,11 +431,11 @@ const KEYS: [string, string][] = [
   ['Frame all · Frame selection', 'F · Shift F'],
   ['Turn page (3D)', '← →'],
   ['Pan (2D)', 'Drag empty / Middle / Alt drag'],
-  ['Zoom (2D)', 'Wheel · Pinch · Ctrl + / −'],
-  ['Real size · Fit (2D)', 'Ctrl 1 · Ctrl 0'],
-  ['Show overlays', 'Ctrl H'],
-  ['Rulers · Guides · Grid', "Ctrl R · Ctrl ; · Ctrl '"],
-  ['Snap on / off', 'Ctrl Shift ;'],
+  ['Zoom (2D)', `Wheel · Pinch · ${MOD} + / −`],
+  ['Real size · Fit (2D)', `${MOD} 1 · ${MOD} 0`],
+  ['Show overlays', `${MOD} H`],
+  ['Rulers · Guides · Grid', `${MOD} R · ${MOD} ; · ${MOD} '`],
+  ['Snap on / off', `${MOD} Shift ;`],
   ['Exploded 3D view', 'Shift E'],
   ['X-ray 3D view', 'X'],
   ['#Tools (2D)', ''],
@@ -445,16 +446,16 @@ const KEYS: [string, string][] = [
   ['Move page (Free) / reorder', 'Drag page'],
   ['Resize page', 'Drag edge · Alt: from centre'],
   ['Move a fold', 'Drag fold line'],
-  ['Fine steps · no snap', 'Shift · hold Ctrl'],
+  ['Fine steps · no snap', `Shift · hold ${MOD}`],
   ['New guide', 'Drag from ruler'],
   ['Delete guide', 'Drag off the page'],
   ['Cancel drag · clear measure', 'Esc'],
   ['Orbit · Pan · Zoom (3D)', 'Left · Right · Wheel'],
   ['#Edit', ''],
-  ['Undo · Redo', 'Ctrl Z · Ctrl Shift Z'],
+  ['Undo · Redo', `${MOD} Z · ${MOD} Shift Z`],
   ['Add menu', 'Shift A'],
   ['New leaf after selection', 'N'],
-  ['Duplicate leaf', 'Ctrl D'],
+  ['Duplicate leaf', `${MOD} D`],
   ['Delete leaf', 'Del'],
   ['Move leaf up / down', 'Alt ↑ / ↓'],
   ['Select previous / next leaf', '↑ / ↓'],
@@ -464,19 +465,19 @@ const KEYS: [string, string][] = [
   ['#Faces', ''],
   ['Open in editor (creates PSD)', 'E · Double-click'],
   ['Reload preview', 'R'],
-  ['Pin note', 'Ctrl Click'],
+  ['Pin note', `${MOD} Click`],
   ['Context menu', 'Right-click · Shift F10'],
   ['#Moodboard', ''],
   ['Add images · note', 'I · T / Double-click'],
-  ['Import by drop or paste', 'Drop files / URLs · Ctrl V'],
+  ['Import by drop or paste', `Drop files / URLs · ${MOD} V`],
   ['Select several', 'Shift click · Shift drag'],
   ['View full size', 'Space · Double-click image'],
   ['Frame all · selection', 'F · Shift F'],
   ['Delete selected', 'Del'],
   ['#App', ''],
-  ['Open booklet · Save now', 'Ctrl O · Ctrl S'],
-  ['Save version', 'Ctrl Shift S'],
-  ['Preferences', 'Ctrl ,']
+  ['Open booklet · Save now', `${MOD} O · ${MOD} S`],
+  ['Save version', `${MOD} Shift S`],
+  ['Preferences', `${MOD} ,`]
 ]
 
 function KeysModal({ onClose }: { onClose: () => void }) {
@@ -493,7 +494,7 @@ function KeysModal({ onClose }: { onClose: () => void }) {
             a.startsWith('#') ? (
               <div key={a} className="h caps muted">{a.slice(1)}</div>
             ) : (
-              [<span key={a}>{a}</span>, <span key={a + 'k'}>{b.split(' · ').map((k, i) => <span key={i}>{i > 0 && ' · '}<kbd>{k}</kbd></span>)}</span>]
+              [<span key={a}>{a}</span>, <span key={a + 'k'}>{b.split(' · ').map((k, i) => <span key={i}>{i > 0 && ' · '}<kbd>{keys(k)}</kbd></span>)}</span>]
             )
           )}
         </div>

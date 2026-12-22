@@ -1,6 +1,6 @@
 {
   "name": "booklet-builder",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "description": "Physical booklet / CD-package layout builder with PSD round-trip and 3D preview",
   "main": "out/main/index.js",
@@ -9,9 +9,10 @@
     "build": "electron-vite build",
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "dist": "electron-vite build && electron-builder --linux --win --publish never",
+    "dist": "electron-vite build && electron-builder --linux --win --mac --publish never",
     "dist:linux": "electron-vite build && electron-builder --linux --publish never",
-    "dist:win": "electron-vite build && electron-builder --win --publish never"
+    "dist:win": "electron-vite build && electron-builder --win --publish never",
+    "dist:mac": "electron-vite build && electron-builder --mac --publish never"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
@@ -98,7 +99,22 @@
         "releaseType": "release"
       }
     ],
-    "npmRebuild": false
+    "npmRebuild": false,
+    "mac": {
+      "target": [
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "category": "public.app-category.graphics-design",
+      "artifactName": "Booklet-Builder-${version}-mac-${arch}.${ext}",
+      "identity": null
+    }
   },
   "desktopName": "booklet-builder.desktop"
 }

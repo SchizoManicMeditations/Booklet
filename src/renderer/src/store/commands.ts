@@ -32,6 +32,7 @@ import type { ReadRequest, TemplateSpec } from '../psd/worker'
 import PsdWorker from '../psd/worker?worker'
 import { anchorsOf, layout2d, type Anchor, type Arrange } from '../model/layout2d'
 import { api, S, type Layout2D } from './store'
+import { MOD } from '../ui/keys'
 
 // ---------------------------------------------------------------- worker client
 const worker = new PsdWorker()
@@ -137,7 +138,7 @@ export async function deleteLeaf(id: string) {
   })
   const next = P().leaves[Math.min(i, P().leaves.length - 1)]
   S().select({ leafId: next?.id ?? null })
-  S().toast(`Deleted "${l.name}". PSD files are kept. Ctrl+Z to undo`)
+  S().toast(`Deleted "${l.name}". PSD files are kept. ${MOD}+Z to undo`)
 }
 export function moveLeaf(id: string, toIndex: number) {
   edit((d) => {
@@ -197,7 +198,7 @@ export function deleteDisc(id: string) {
   if (!d) return
   edit((p) => void (p.discs = (p.discs ?? []).filter((x) => x.id !== id)))
   if (S().selection.discId === id) S().select({ discId: null })
-  S().toast(`Deleted "${d.name}". Its PSD is kept. Ctrl+Z to undo`)
+  S().toast(`Deleted "${d.name}". Its PSD is kept. ${MOD}+Z to undo`)
 }
 
 // ---------------------------------------------------------------- pockets
@@ -240,7 +241,7 @@ export function deletePocket(id: string) {
     for (const l of p.leaves) if (l.pockets) l.pockets = l.pockets.filter((k) => k.id !== id)
   })
   if (S().selection.pocketId === id) S().select({ pocketId: null, leafId: f.leaf.id })
-  S().toast(`Deleted "${f.pocket.name}". Its PSD is kept. Ctrl+Z to undo`)
+  S().toast(`Deleted "${f.pocket.name}". Its PSD is kept. ${MOD}+Z to undo`)
 }
 export function addPocketItem(pocketId: string, item: Partial<PocketItem> = {}) {
   const id = uid()

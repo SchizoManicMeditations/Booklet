@@ -11,6 +11,7 @@ import { V } from '../store/view'
 import type { MenuItem } from './ContextMenu'
 import { askText, openCompare } from './VersionsPanel'
 import * as T from '../store/collab'
+import { MOD } from './keys'
 
 // Top-bar menus run registry commands (store/registry.ts), the same ones the MCP server exposes.
 // Context menus below reuse most of them.
@@ -96,7 +97,7 @@ export function leafItems(id: string): MenuItem[] {
     { sep: true },
     { label: 'Insert Leaf Before', action: () => C.insertLeafBefore(id) },
     { label: 'Insert Leaf After', shortcut: 'N', action: () => C.addLeaf(id) },
-    { label: 'Duplicate Leaf', shortcut: 'Ctrl D', action: () => C.duplicateLeaf(id) },
+    { label: 'Duplicate Leaf', shortcut: `${MOD} D`, action: () => C.duplicateLeaf(id) },
     { label: 'Move Up', shortcut: 'Alt ↑', disabled: i === 0, action: () => C.moveLeafBy(id, -1) },
     { label: 'Move Down', shortcut: 'Alt ↓', disabled: i === p.leaves.length - 1, action: () => C.moveLeafBy(id, 1) },
     { label: 'Rename…', shortcut: 'F2', action: () => S().set('renaming', id) },
@@ -171,7 +172,7 @@ export function faceItems(id: string, side: FaceSide, at?: { x: number; y: numbe
         }
       }))
     },
-    ...(at ? [{ label: 'Add Note Here', shortcut: 'Ctrl Click', action: () => C.addNote(id, side, at.x, at.y) } as MenuItem] : []),
+    ...(at ? [{ label: 'Add Note Here', shortcut: `${MOD} Click`, action: () => C.addNote(id, side, at.x, at.y) } as MenuItem] : []),
     ...(at
       ? [
           {
@@ -292,7 +293,7 @@ export function addItems(after?: string | null): MenuItem[] {
         { label: 'Accordion (3 panels)', action: () => void R('add_leaf', { after: after ?? undefined, foldout: 'accordion' }) }
       ]
     },
-    { label: 'Duplicate of Selected', shortcut: 'Ctrl D', disabled: !l, action: () => void R('duplicate_leaf', { leaf: l?.id }) },
+    { label: 'Duplicate of Selected', shortcut: `${MOD} D`, disabled: !l, action: () => void R('duplicate_leaf', { leaf: l?.id }) },
     { sep: true },
     { label: 'Disc (CD)', action: () => void R('add_disc', {}) },
     { label: 'Disc on Selected Leaf', disabled: !l, action: () => void R('add_disc', { leaf: l?.id, side: sel.side ?? 'back' }) },
@@ -434,11 +435,11 @@ export function viewItems(): MenuItem[] {
     },
     { label: 'Layout', submenu: layoutItems() },
     { sep: true },
-    t('extras', 'Show Overlays', 'Ctrl H'),
-    t('rulers', 'Rulers', 'Ctrl R'),
-    t('guides', 'Guides', 'Ctrl ;'),
-    t('grid', 'Grid', "Ctrl '"),
-    { label: 'Snap', shortcut: 'Ctrl ⇧ ;', checked: v.snap, action: in2d(() => R('set_view_options', { snap: !V().snap })) },
+    t('extras', 'Show Overlays', `${MOD} H`),
+    t('rulers', 'Rulers', `${MOD} R`),
+    t('guides', 'Guides', `${MOD} ;`),
+    t('grid', 'Grid', `${MOD} '`),
+    { label: 'Snap', shortcut: `${MOD} ⇧ ;`, checked: v.snap, action: in2d(() => R('set_view_options', { snap: !V().snap })) },
     { label: 'Lock Guides', checked: v.lockGuides, action: in2d(() => R('set_view_options', { lock_guides: !V().lockGuides })) },
     {
       label: 'Page Marks',
@@ -482,9 +483,9 @@ export function viewItems(): MenuItem[] {
     { sep: true },
     { label: 'Frame All', shortcut: 'F', action: frameCmd('all') },
     { label: 'Frame Selection', shortcut: 'Shift F', disabled: st.view === 'board' ? !st.moodSel.length : !sel, action: frameCmd('selection') },
-    { label: 'Real Size', shortcut: 'Ctrl 1', action: frameCmd('real_size') },
-    { label: 'Zoom In', shortcut: 'Ctrl +', action: frameCmd('zoom_in') },
-    { label: 'Zoom Out', shortcut: 'Ctrl −', action: frameCmd('zoom_out') },
+    { label: 'Real Size', shortcut: `${MOD} 1`, action: frameCmd('real_size') },
+    { label: 'Zoom In', shortcut: `${MOD} +`, action: frameCmd('zoom_in') },
+    { label: 'Zoom Out', shortcut: `${MOD} −`, action: frameCmd('zoom_out') },
     { sep: true },
     {
       label: '3D Booklet',
@@ -525,7 +526,7 @@ export function fileItems(): MenuItem[] {
   const recent = s.settings.recent
   return [
     { label: 'New Booklet…', action: () => void R('new_booklet', { name: 'Untitled booklet' }) },
-    { label: 'Open…', shortcut: 'Ctrl O', action: () => void R('open_booklet') },
+    { label: 'Open…', shortcut: `${MOD} O`, action: () => void R('open_booklet') },
     {
       label: 'Open Recent',
       disabled: !recent.length,
@@ -536,7 +537,7 @@ export function fileItems(): MenuItem[] {
       ]
     },
     { sep: true },
-    { label: 'Save Now', shortcut: 'Ctrl S', disabled: !s.project, action: () => void R('save').then((r) => r && S().toast('Saved')) },
+    { label: 'Save Now', shortcut: `${MOD} S`, disabled: !s.project, action: () => void R('save').then((r) => r && S().toast('Saved')) },
     {
       label: 'Reload All Previews',
       disabled: !s.project,
@@ -583,7 +584,7 @@ export function fileItems(): MenuItem[] {
       label: 'Versions',
       disabled: !s.project,
       submenu: [
-        { label: 'Save Version…', shortcut: 'Ctrl ⇧ S', action: () => void askText('Save version: what changed?').then((m) => m && void R('save_version', { message: m })) },
+        { label: 'Save Version…', shortcut: `${MOD} ⇧ S`, action: () => void askText('Save version: what changed?').then((m) => m && void R('save_version', { message: m })) },
         { label: 'Show Versions', action: () => void R('show_inspector', { tab: 'versions' }) },
         { label: 'New Variation…', action: () => void askText('Name of the new variation', `${S().settings.author || 'me'}: `).then((n) => n && void R('new_variation', { name: n })) },
         { label: 'Compare…', action: () => openCompare('work', '') },
@@ -612,7 +613,7 @@ export function fileItems(): MenuItem[] {
     { label: 'Open Booklet from Pack…', action: () => void R('open_pack', {}) },
     { label: 'Project Info…', disabled: !s.project, action: () => void R('show_inspector', { tab: 'project' }) },
     { sep: true },
-    { label: 'Preferences…', shortcut: 'Ctrl ,', action: () => s.set('modal', 'prefs') },
+    { label: 'Preferences…', shortcut: `${MOD} ,`, action: () => s.set('modal', 'prefs') },
     { label: 'Commands & MCP Tools…', action: () => s.set('modal', 'tools') },
     { label: 'Keyboard Shortcuts', shortcut: '?', action: () => s.set('modal', 'keys') },
     { label: 'Check for Updates…', action: () => void api.checkForUpdates() },
@@ -630,15 +631,15 @@ export function editItems(): MenuItem[] {
   const i = l ? p.leaves.indexOf(l) : -1
   const side = sel.side ?? 'front'
   return [
-    { label: 'Undo', shortcut: 'Ctrl Z', disabled: !s.past.length, action: () => void R('undo') },
-    { label: 'Redo', shortcut: 'Ctrl ⇧ Z', disabled: !s.future.length, action: () => void R('redo') },
+    { label: 'Undo', shortcut: `${MOD} Z`, disabled: !s.past.length, action: () => void R('undo') },
+    { label: 'Redo', shortcut: `${MOD} ⇧ Z`, disabled: !s.future.length, action: () => void R('redo') },
     { sep: true },
     { label: 'Select Previous Leaf', shortcut: '↑', disabled: i <= 0, action: () => void R('select', { leaf: p.leaves[i - 1]?.id, side }) },
     { label: 'Select Next Leaf', shortcut: '↓', disabled: i < 0 || i >= p.leaves.length - 1, action: () => void R('select', { leaf: p.leaves[i + 1]?.id, side }) },
     { label: 'Other Side', shortcut: 'B', disabled: !l, action: () => void R('select', { leaf: l?.id, side: side === 'front' ? 'back' : 'front' }) },
     { sep: true },
     { label: 'Rename Leaf…', shortcut: 'F2', disabled: !l, action: () => l && s.set('renaming', l.id) },
-    { label: 'Duplicate Leaf', shortcut: 'Ctrl D', disabled: !l, action: () => void R('duplicate_leaf', { leaf: l?.id }) },
+    { label: 'Duplicate Leaf', shortcut: `${MOD} D`, disabled: !l, action: () => void R('duplicate_leaf', { leaf: l?.id }) },
     { label: 'Move Leaf Up', shortcut: 'Alt ↑', disabled: i <= 0, action: () => void R('move_leaf', { leaf: l?.id, by: -1 }) },
     { label: 'Move Leaf Down', shortcut: 'Alt ↓', disabled: i < 0 || i >= p.leaves.length - 1, action: () => void R('move_leaf', { leaf: l?.id, by: 1 }) },
     { label: 'Delete Leaf', shortcut: 'Del', disabled: !l || p.leaves.length <= 1, action: () => void R('delete_leaf', { leaf: l?.id }) },
@@ -683,7 +684,7 @@ export function canvasItems(): MenuItem[] {
     { label: 'Layout', submenu: layoutItems() },
     { label: 'View', submenu: viewItems() },
     { sep: true },
-    { label: 'Undo', shortcut: 'Ctrl Z', disabled: !s.past.length, action: s.undo },
-    { label: 'Redo', shortcut: 'Ctrl ⇧ Z', disabled: !s.future.length, action: s.redo }
+    { label: 'Undo', shortcut: `${MOD} Z`, disabled: !s.past.length, action: s.undo },
+    { label: 'Redo', shortcut: `${MOD} ⇧ Z`, disabled: !s.future.length, action: s.redo }
   ]
 }

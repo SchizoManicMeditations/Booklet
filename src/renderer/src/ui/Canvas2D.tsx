@@ -12,6 +12,7 @@ import { canvasItems, discItems, faceItems, guideItems, pocketItems } from './me
 import { RULER, Rulers } from './Rulers'
 import { StatusIcon } from './StatusIcon'
 import { OverlayButton, Toolbar } from './ViewTools'
+import { MOD } from './keys'
 
 interface View {
   x: number
@@ -761,24 +762,24 @@ export function Canvas2D() {
         <OverlayButton />
         <div className="hud br" onPointerDown={(e) => e.stopPropagation()}>
           <div className="hud-box">
-            <button className="btn ghost" title="Zoom out (Ctrl −)" onClick={() => zoomBy(1 / 1.25)}>−</button>
+            <button className="btn ghost" title={`Zoom out (${MOD} −)`} onClick={() => zoomBy(1 / 1.25)}>−</button>
             <button
               className="btn ghost mono"
               style={{ minWidth: 46 }}
               title="Zoom presets"
               onClick={(e) =>
                 showMenu(e, [
-                  ...[0.25, 0.5, 1, 2, 4].map((k) => ({ label: `${k * 100}%${k === 1 ? '  real size' : ''}`, shortcut: k === 1 ? 'Ctrl 1' : undefined, action: () => zoomBy(1, zReal * k) })),
+                  ...[0.25, 0.5, 1, 2, 4].map((k) => ({ label: `${k * 100}%${k === 1 ? '  real size' : ''}`, shortcut: k === 1 ? `${MOD} 1` : undefined, action: () => zoomBy(1, zReal * k) })),
                   { sep: true as const },
-                  { label: 'Frame All', shortcut: 'F · Ctrl 0', action: () => frame() },
+                  { label: 'Frame All', shortcut: `F · ${MOD} 0`, action: () => frame() },
                   { label: 'Frame Selection', shortcut: 'Shift F', action: frameSelection }
                 ], 'Zoom')
               }
             >
               {zText}
             </button>
-            <button className="btn ghost" title="Zoom in (Ctrl +)" onClick={() => zoomBy(1.25)}>+</button>
-            <button className="btn ghost" title={`Real size (Ctrl 1). Uses Screen PPI ${ppi} from Overlays`} onClick={() => zoomBy(1, zReal)}>1:1</button>
+            <button className="btn ghost" title={`Zoom in (${MOD} +)`} onClick={() => zoomBy(1.25)}>+</button>
+            <button className="btn ghost" title={`Real size (${MOD} 1). Uses Screen PPI ${ppi} from Overlays`} onClick={() => zoomBy(1, zReal)}>1:1</button>
             <button className="btn ghost" title="Frame selection (Shift F)" onClick={frameSelection}>Sel</button>
             <button className="btn ghost" title="Frame all (F)" onClick={() => frame()}>Fit</button>
           </div>
@@ -955,7 +956,7 @@ const Artboard = memo(function Artboard(props: {
         const pt = h.toFace(b, e.clientX, e.clientY)
         showMenu(e, faceItems(leaf.id, side, pt), `${props.label} · ${leaf.name} · ${side}`)
       }}
-      onMouseMove={() => S().set('hint', `${props.label} ${leaf.name} · ${side} — Drag: move · Edges: resize · Double-click: open in editor · Ctrl+click: note`)}
+      onMouseMove={() => S().set('hint', `${props.label} ${leaf.name} · ${side} — Drag: move · Edges: resize · Double-click: open in editor · ${MOD}+click: note`)}
     >
       {ov.labels && (
         <div className="ab-label" title={`p${props.page} · ${mat.name} · ${fmt(W)}×${fmt(H)}mm · ${status.label}`}>

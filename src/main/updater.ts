@@ -14,7 +14,8 @@ const RELEASES = `https://github.com/${OWNER}/${REPO}/releases/latest`
 
 /**
  * Builds electron-updater can replace: the Linux AppImage and the Windows installer.
- * The tar.gz, the Windows zip and runs from source go through archiveUpdate / sourceUpdate below.
+ * The tar.gz, the Windows zip, the macOS zip and runs from source go through archiveUpdate / sourceUpdate below.
+ * (electron-updater's macOS path needs a Developer ID signature, which these builds don't have.)
  */
 function canSelfUpdate(): boolean {
   if (!app.isPackaged) return false
@@ -118,6 +119,7 @@ type Release = { tag_name: string; html_url: string; assets: Asset[] }
 type Kind =
   | { kind: 'tar'; dir: string; asset: string } // unpacked Linux tar.gz: replace the folder, relaunch
   | { kind: 'zip'; dir: string; asset: string } // unpacked Windows zip: a script copies over it after we exit
+  | { kind: 'mac'; dir: string; asset: string } // macOS zip: dir is the .app bundle; replace it, re-sign, relaunch
   | { kind: 'source'; dir: string } // git checkout: pull, install, build, relaunch
   | { kind: 'none'; why: string }
 
@@ -130,6 +132,11 @@ function writable(dir: string) {
   }
 }
 
+/** The folder that is swapped on update: the .app bundle on macOS, the exe's folder elsewhere. */
+function installDir() {
+  return process.platform === 'darwin' ? path.resolve(path.dirname(process.execPath), '..', '..') : path.dirname(process.execPath)
+}
+
 function installKind(version: string): Kind {
   if (!app.isPackaged) {
     const dir = app.getAppPath()
@@ -137,7 +144,7 @@ function installKind(version: string): Kind {
       ? { kind: 'source', dir }
       : { kind: 'none', why: 'You are running from a source folder that isn’t a git checkout: get the new code and rebuild.' }
   }
-  const dir = path.dirname(process.execPath)
+  const dir = installDir()
   const blocked = 'This copy is in a folder Booklet Builder can’t write to, so it can’t update itself. Download the new version from GitHub.'
   if (process.platform === 'linux') {
     // the tar.gz is replaced by renaming its folder, so the folder above it must be writable too
@@ -147,6 +154,13 @@ function installKind(version: string): Kind {
   if (process.platform === 'win32') {
     if (!writable(dir)) return { kind: 'none', why: blocked }
     return { kind: 'zip', dir, asset: `Booklet-Builder-${version}-windows.zip` }
+  }
+  if (process.platform === 'darwin') {
+    if (!dir.endsWith('.app')) return { kind: 'none', why: 'Download the new version from GitHub.' }
+    // run from the zip's quarantined copy (App Translocation) or a read-only disk image
+    if (dir.includes('/AppTranslocation/') || !writable(dir) || !writable(path.dirname(dir)))
+      return { kind: 'none', why: 'Move Booklet Builder to your Applications folder so it can update itself, or download the new version from GitHub.' }
+    return { kind: 'mac', dir, asset: `Booklet-Builder-${version}-mac-${process.arch}.zip` }
   }
   return { kind: 'none', why: 'Download the new version from GitHub.' }
 }
@@ -204,7 +218,7 @@ async function rmTree(p: string) {
 /** Leftovers of an earlier update: the old tar.gz folder and the staging folders. */
 export async function cleanUpdateLeftovers() {
   if (!app.isPackaged) return
-  const dir = path.dirname(process.execPath)
+  const dir = installDir()
   const tidy = async (parent: string, match: (n: string) => boolean) => {
     try {
       for (const n of await fsp.readdir(parent)) {
@@ -219,12 +233,12 @@ export async function cleanUpdateLeftovers() {
   await tidy(app.getPath('temp'), (n) => n.startsWith('booklet-update-'))
 }
 
-async function archiveUpdate(win: BrowserWindow | null, k: Extract<Kind, { kind: 'tar' | 'zip' }>, rel: Release, latest: string) {
+async function archiveUpdate(win: BrowserWindow | null, k: Extract<Kind, { kind: 'tar' | 'zip' | 'mac' }>, rel: Release, latest: string) {
   const a = rel.assets.find((x) => x.name === k.asset)
   if (!a) throw new Error(`The ${latest} release has no ${k.asset}.`)
   // tar: stage next to the install so the folder swap is a rename on one disk; zip: robocopy doesn't care, use temp
   const stage =
-    k.kind === 'tar'
+    k.kind !== 'zip'
       ? path.join(path.dirname(k.dir), `.${path.basename(k.dir)}.update-${latest}`)
       : path.join(app.getPath('temp'), `booklet-update-${latest}`)
   await rmTree(stage)
@@ -234,17 +248,25 @@ async function archiveUpdate(win: BrowserWindow | null, k: Extract<Kind, { kind:
     const out = path.join(stage, 'unpacked')
     await fsp.mkdir(out)
     if (k.kind === 'tar') await run('tar', ['-xzf', file, '-C', out])
+    else if (k.kind === 'mac') await run('/usr/bin/ditto', ['-x', '-k', file, out]) // ditto keeps the framework symlinks
     else await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Expand-Archive -LiteralPath ${psq(file)} -DestinationPath ${psq(out)} -Force`])
     await fsp.rm(file, { force: true })
 
-    // the tar.gz has one top folder, the zip has the files at its root
+    // the tar.gz has one top folder, the Windows zip has the files at its root, the macOS zip holds the .app
     const exe = path.basename(process.execPath)
     let root = out
-    if (!existsSync(path.join(root, exe))) {
+    if (k.kind === 'mac') {
+      const bundle = (await fsp.readdir(out)).find((n) => n.endsWith('.app'))
+      if (!bundle || !existsSync(path.join(out, bundle, 'Contents', 'MacOS', exe))) throw new Error(`The downloaded archive has no ${path.basename(k.dir)}.`)
+      root = path.join(out, bundle)
+      // the release is built on Linux without a signature; Apple Silicon only runs signed code, so sign it here (ad hoc)
+      await run('/usr/bin/xattr', ['-cr', root]).catch(() => undefined)
+      await run('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', root])
+    } else if (!existsSync(path.join(root, exe))) {
       const subs = (await fsp.readdir(out, { withFileTypes: true })).filter((d) => d.isDirectory())
       root = subs.length === 1 ? path.join(out, subs[0].name) : root
     }
-    if (!existsSync(path.join(root, exe))) throw new Error(`The downloaded archive has no ${exe}.`)
+    if (k.kind !== 'mac' && !existsSync(path.join(root, exe))) throw new Error(`The downloaded archive has no ${exe}.`)
 
     const go = await show(win, {
       type: 'info',
@@ -256,7 +278,19 @@ async function archiveUpdate(win: BrowserWindow | null, k: Extract<Kind, { kind:
     })
     if (go.response !== 0) return // the staged copy is tidied up on the next start
 
-    if (k.kind === 'tar') {
+    if (k.kind === 'mac') {
+      // macOS lets a running app's bundle be renamed too: swap the bundles, start the new one
+      const old = `${k.dir}.old-${Date.now()}` // cleanUpdateLeftovers removes it on the next start
+      await fsp.rename(k.dir, old)
+      try {
+        await fsp.rename(root, k.dir)
+      } catch (err) {
+        await fsp.rename(old, k.dir)
+        throw err
+      }
+      app.relaunch({ execPath: path.join(k.dir, 'Contents', 'MacOS', exe), args: process.argv.slice(1) })
+      app.exit(0)
+    } else if (k.kind === 'tar') {
       // Linux lets a running program's folder be renamed: swap the folders, then start the new one in the same place
       const old = `${k.dir}.old-${Date.now()}`
       await fsp.rename(k.dir, old)
@@ -383,5 +417,5 @@ async function otherUpdate(win: BrowserWindow | null, quiet: boolean) {
   if (ask.response !== 0) return void skipped.add(latest)
 
   if (k.kind === 'source') await sourceUpdate(win, k.dir, latest)
-  else await archiveUpdate(win, k as Extract<Kind, { kind: 'tar' | 'zip' }>, rel, latest)
+  else await archiveUpdate(win, k as Extract<Kind, { kind: 'tar' | 'zip' | 'mac' }>, rel, latest)
 }

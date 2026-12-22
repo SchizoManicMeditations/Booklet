@@ -15,6 +15,7 @@ import { MoodTab, PageMoodSection } from './MoodInspector'
 import { VersionsTab } from './VersionsPanel'
 import { TeamTab } from './TeamPanel'
 import { useCollab } from '../store/collab'
+import { MOD } from './keys'
 
 export function Inspector() {
   const tab = useStore((s) => s.tab)
@@ -622,7 +623,7 @@ function NotesSection({ leafId, side }: { leafId: string; side: FaceSide }) {
   const open = f.notes.filter((n) => !n.resolved).length
   return (
     <Section id="face-notes" title={<>Notes <span className="muted">{f.notes.length ? `${open} open${f.notes.length > open ? ` · ${f.notes.length - open} done` : ''}` : 'none'}</span></>} defaultOpen={f.notes.length > 0}>
-      {f.notes.length === 0 && <div className="muted">Ctrl+click on the artboard to pin a note.</div>}
+      {f.notes.length === 0 && <div className="muted">{MOD}+click on the artboard to pin a note.</div>}
       {f.notes.map((n, i) => (
         <div key={n.id} className="row" style={{ alignItems: 'flex-start', opacity: n.resolved ? 0.55 : 1 }}>
           <span className="mono" style={{ width: 16 }}>{n.resolved ? '✓' : i + 1}</span>
@@ -653,7 +654,7 @@ function GuidesSection({ leafId, side }: { leafId: string; side: FaceSide }) {
         </>
       }
     >
-      {!guides.length && <div className="muted">Drag from a ruler (Ctrl R) to add one. Guides go into new PSD templates.</div>}
+      {!guides.length && <div className="muted">Drag from a ruler ({MOD} R) to add one. Guides go into new PSD templates.</div>}
       {guides.map((g) => (
         <div key={g.id} className="row">
           <span className="mono" style={{ width: 16 }}>{g.axis === 'v' ? 'X' : 'Y'}</span>

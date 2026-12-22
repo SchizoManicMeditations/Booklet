@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { create } from 'zustand'
+import { keys } from './keys'
 
 export type MenuItem =
   | { sep: true }
@@ -112,7 +113,7 @@ function MenuList(props: { items: MenuItem[]; x: number; y: number; title?: stri
             >
               <span className="chk">{it.checked ? '●' : ''}</span>
               <span>{it.label}</span>
-              <span className="sc">{it.shortcut ?? ''}</span>
+              <span className="sc">{keys(it.shortcut ?? '')}</span>
               <span className="sub">{it.submenu ? '▶' : ''}</span>
             </div>
           )
